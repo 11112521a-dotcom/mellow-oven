@@ -39,7 +39,7 @@ interface ProductItemCardProps {
     index: number;
     products: Product[];
     categories: string[];
-    updateItem: (tempId: string, field: keyof ItemForm, value: any) => void;
+    updateItem: (tempId: string, field: keyof ItemForm, value: ItemForm[keyof ItemForm]) => void;
     setItems: React.Dispatch<React.SetStateAction<ItemForm[]>>;
     toggleProductInItem: (tempId: string, productId: string) => void;
     selectAllProductsOfType: (tempId: string, categoryName: string) => void;
@@ -367,7 +367,7 @@ export const CreateEditSetModal: React.FC<CreateEditSetModalProps> = ({
         }]);
     };
 
-    const updateItem = (tempId: string, field: keyof ItemForm, value: any) => {
+    const updateItem = (tempId: string, field: keyof ItemForm, value: ItemForm[keyof ItemForm]) => {
         setItems(prev => prev.map(item =>
             item.tempId === tempId ? { ...item, [field]: value } : item
         ));

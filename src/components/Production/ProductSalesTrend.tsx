@@ -14,6 +14,13 @@ interface ProductSalesTrendProps {
     forecastToday?: number;
 }
 
+interface CustomTooltipProps {
+    active?: boolean;
+    payload?: Array<{
+        payload: SalesTrendData;
+    }>;
+}
+
 export const ProductSalesTrend: React.FC<ProductSalesTrendProps> = ({
     productName,
     data,
@@ -52,7 +59,8 @@ export const ProductSalesTrend: React.FC<ProductSalesTrendProps> = ({
                         />
                         <YAxis tick={{ fontSize: 12 }} />
                         <Tooltip
-                            content={({ active, payload }) => {
+                            content={(props: any) => {
+                                const { active, payload } = props as CustomTooltipProps;
                                 if (active && payload && payload.length) {
                                     const data = payload[0].payload;
                                     const dayNames = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];

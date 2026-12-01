@@ -256,6 +256,7 @@ const MarketBar: React.FC<{
     <div
       className="group cursor-pointer p-1 -mx-1 rounded-xl hover:bg-stone-50 transition-all duration-200"
       onClick={() => onClick?.(marketId)}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClick?.(marketId); }}
       role="button"
       tabIndex={0}
       aria-label={`ดูรายละเอียดตลาด ${name}`}

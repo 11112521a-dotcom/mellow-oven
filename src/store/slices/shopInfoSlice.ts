@@ -7,9 +7,10 @@ import { StateCreator } from 'zustand';
 import { supabase } from '../../lib/supabase';
 import { uploadShopLogo, deleteShopLogo } from '../../lib/storage';
 import { ShopInfo } from '../../../types';
+import { AppState } from '../types';
 
 // ===== Helper: Convert snake_case to camelCase =====
-const toCamelCase = (row: any): ShopInfo => ({
+const toCamelCase = (row: Record<string, any>): ShopInfo => ({
     id: row.id,
     shopName: row.shop_name || '',
     ownerName: row.owner_name || '',
@@ -34,8 +35,8 @@ const toCamelCase = (row: any): ShopInfo => ({
 });
 
 // ===== Helper: Convert camelCase to snake_case =====
-const toSnakeCase = (info: Partial<ShopInfo>): Record<string, any> => {
-    const result: Record<string, any> = {};
+const toSnakeCase = (info: Partial<ShopInfo>): Record<string, unknown> => {
+    const result: Record<string, unknown> = {};
 
     if (info.shopName !== undefined) result.shop_name = info.shopName;
     if (info.ownerName !== undefined) result.owner_name = info.ownerName;
@@ -74,7 +75,7 @@ export interface ShopInfoSlice {
 }
 
 // ===== Create Slice =====
-export const createShopInfoSlice: StateCreator<ShopInfoSlice> = (set, get) => ({
+export const createShopInfoSlice: StateCreator<AppState, [], [], ShopInfoSlice> = (set, get) => ({
     shopInfo: null,
     isLoadingShopInfo: false,
 

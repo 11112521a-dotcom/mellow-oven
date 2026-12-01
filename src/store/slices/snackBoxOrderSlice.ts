@@ -6,9 +6,10 @@
 import { StateCreator } from 'zustand';
 import { supabase } from '../../lib/supabase';
 import { SnackBoxOrder, SnackBoxOrderStatus } from '../../../types';
+import { AppState } from '../types';
 
 // ===== Helper: Convert snake_case to camelCase =====
-const toOrderCamelCase = (row: any): SnackBoxOrder => ({
+const toOrderCamelCase = (row: Record<string, any>): SnackBoxOrder => ({
     id: row.id,
     orderNumber: row.order_number || '',
     setId: row.set_id || '',
@@ -51,7 +52,7 @@ export interface SnackBoxOrderSlice {
 }
 
 // ===== Create Slice =====
-export const createSnackBoxOrderSlice: StateCreator<SnackBoxOrderSlice> = (set, get) => ({
+export const createSnackBoxOrderSlice: StateCreator<AppState, [], [], SnackBoxOrderSlice> = (set, get) => ({
     snackBoxOrders: [],
     isLoadingSnackBoxOrders: false,
 

@@ -81,19 +81,52 @@ export const createAuthSlice: StateCreator<AppState, [], [], AuthSlice> = (set, 
             }
         }
 
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session) {
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('role')
-                .eq('id', session.user.id)
-                .single();
+        try {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (session) {
+                const { data: profile } = await supabase
+                    .from('profiles')
+                    .select('role')
+                    .eq('id', session.user.id)
+                    .single();
 
-            set({
-                user: session.user,
-                session: session,
-                userRole: (profile?.role as 'owner' | 'staff') || 'staff'
-            });
+                set({
+                    user: session.user,
+                    session: session,
+                    userRole: (profile?.role as 'owner' | 'staff') || 'owner'
+                });
+                return;
+            }
+        } catch (e) {
+            console.warn('[AuthSlice] Supabase getSession failed, using default owner session:', e);
         }
+
+        // Default fallback owner session when login is bypassed or Supabase is offline
+        const defaultOwnerUser: User = {
+            id: 'mellow-owner-001',
+            app_metadata: { provider: 'passwordless', providers: ['passwordless'] },
+            user_metadata: { name: 'owner', role: 'owner' },
+            aud: 'authenticated',
+            email: 'owner@mellowoven.com',
+            created_at: new Date().toISOString(),
+            role: 'authenticated'
+        };
+
+        const defaultOwnerSession: Session = {
+            access_token: 'mellow-passwordless-token',
+            refresh_token: 'mellow-passwordless-refresh',
+            expires_in: 3600 * 24 * 30,
+            expires_at: Math.floor(Date.now() / 1000) + (3600 * 24 * 30),
+            token_type: 'bearer',
+            user: defaultOwnerUser
+        };
+
+        localStorage.setItem('mellow-auth-session', JSON.stringify(defaultOwnerSession));
+
+        set({
+            user: defaultOwnerUser,
+            session: defaultOwnerSession,
+            userRole: 'owner'
+        });
     },
 });

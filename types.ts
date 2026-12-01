@@ -156,6 +156,8 @@ export interface Product {
   isActive?: boolean; // NEW: Toggle to pause sales (defaults to true)
   marketIds?: string[]; // 🆕 List of market/branch IDs where product is sold
   imageUrl?: string; // 🖼️ URL for product image from Supabase Storage
+  dailyTarget?: number;
+  isHidden?: boolean;
 }
 
 export interface Variant {

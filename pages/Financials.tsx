@@ -9,6 +9,7 @@ import { MonthlyReportModal } from '@/src/components/Finance/MonthlyReportModal'
 import { JarType } from '@/types';
 import { ArrowRightLeft, TrendingUp, TrendingDown, FileText, Plus, Minus, RefreshCw, Wallet, Sparkles, Zap, Store } from 'lucide-react';
 import { formatCurrency } from '@/src/lib/utils';
+import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
 
 const Financials: React.FC = () => {
     const { jars, transactions, executeAllocation, externalShops, selectedWalletId, setSelectedWalletId } = useStore(useShallow(state => ({
@@ -90,7 +91,7 @@ const Financials: React.FC = () => {
                ═══════════════════════════════════════════════════════════ */}
             <div className="max-w-5xl mx-auto w-full flex flex-col gap-4">
                 {/* 🏦 Multi-Wallet Switcher */}
-                <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-200 flex items-center justify-between">
+                <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 z-20">
                     <div className="flex items-center gap-3">
                         <div className="p-2 bg-stone-100 rounded-xl">
                             <Store className="w-5 h-5 text-stone-600" />
@@ -100,16 +101,21 @@ const Financials: React.FC = () => {
                             <p className="text-xs text-stone-500">เลือกสาขาเพื่อดูข้อมูลการเงิน</p>
                         </div>
                     </div>
-                    <select
-                        value={selectedWalletId || ''}
-                        onChange={(e) => setSelectedWalletId(e.target.value || null)}
-                        className="px-4 py-2 bg-stone-50 border border-stone-200 rounded-xl text-sm font-bold text-stone-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                        <option value="">🏪 ร้านหลัก (Main Store)</option>
-                        {externalShops.map(shop => (
-                            <option key={shop.id} value={shop.id}>🏢 สาขา: {shop.name}</option>
-                        ))}
-                    </select>
+                    <div className="w-full sm:w-64">
+                        <AnimatedSelect
+                            value={selectedWalletId || ''}
+                            onChange={(val) => setSelectedWalletId(val || null)}
+                            options={[
+                                { value: '', label: '🏪 ร้านหลัก (Main Store)' },
+                                ...externalShops.map(shop => ({
+                                    value: shop.id,
+                                    label: `🏢 สาขา: ${shop.name}`
+                                }))
+                            ]}
+                            icon={Store}
+                            placeholder="🏪 ร้านหลัก (Main Store)"
+                        />
+                    </div>
                 </div>
 
                 <AllocationStation onAllocate={handleAllocate} />

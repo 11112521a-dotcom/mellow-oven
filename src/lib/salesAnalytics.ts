@@ -1,4 +1,4 @@
-import { ProductSaleLog, Market } from '../../types';
+import { ProductSaleLog, Market, ExternalShop } from '../../types';
 import { DateRange } from './dashboard/dashboardUtils';
 
 export interface SalesSummary {
@@ -122,7 +122,7 @@ export const calculateProductGroups = (filteredSales: ProductSaleLog[]): Product
     return Object.values(groups).sort((a, b) => b.totalRevenue - a.totalRevenue) as ProductGroupStats[];
 };
 
-export const calculateDailyBreakdown = (filteredSales: ProductSaleLog[], externalShops: any[] = []): DailyBreakdownStat[] => {
+export const calculateDailyBreakdown = (filteredSales: ProductSaleLog[], externalShops: ExternalShop[] = []): DailyBreakdownStat[] => {
     const dateMap = new Map<string, DailyBreakdownStat & { _marketNames: Set<string> }>();
     filteredSales.forEach(sale => {
         const existing = dateMap.get(sale.saleDate) || { 

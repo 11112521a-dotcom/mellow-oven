@@ -63,7 +63,7 @@ export async function calculateEcosystemForecast(
         stockoutRate: dpm.stockoutRate
     };
 
-    const forecast = await calculateSmartForecast(enrichedInput as any);
+    const forecast = await calculateSmartForecast(enrichedInput as SmartForecastInput);
 
     // 3. Apply Ecosystem-level adjustments (Oracle & Titan integration)
     let ecosystemQty = forecast.optimalQuantity;

@@ -4,11 +4,12 @@
 // ============================================================
 
 import { StateCreator } from 'zustand';
+import { AppState } from '../types';
 import { supabase } from '../../lib/supabase';
 import { Invoice, InvoiceStatus, QuotationItem } from '../../../types';
 
 // Helper: Convert snake_case to camelCase
-const toCamelCase = (row: any): Invoice => ({
+const toCamelCase = (row: Record<string, any>): Invoice => ({
     id: row.id,
     invoiceNumber: row.invoice_number,
     quotationId: row.quotation_id,
@@ -40,7 +41,7 @@ export interface InvoiceSlice {
     deleteInvoice: (id: string) => Promise<void>;
 }
 
-export const createInvoiceSlice: StateCreator<InvoiceSlice, [], [], InvoiceSlice> = (set, get) => ({
+export const createInvoiceSlice: StateCreator<AppState, [], [], InvoiceSlice> = (set, get) => ({
     invoices: [],
     invoicesLoading: false,
 
@@ -137,7 +138,7 @@ export const createInvoiceSlice: StateCreator<InvoiceSlice, [], [], InvoiceSlice
 
     updateInvoice: async (id, updates) => {
         try {
-            const updateData: any = {};
+            const updateData: Record<string, unknown> = {};
             if (updates.customerName !== undefined) updateData.customer_name = updates.customerName;
             if (updates.customerAddress !== undefined) updateData.customer_address = updates.customerAddress;
             if (updates.customerContact !== undefined) updateData.customer_contact = updates.customerContact;

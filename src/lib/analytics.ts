@@ -1,4 +1,4 @@
-import { Transaction, DailyReport, Product, Ingredient } from '@/types';
+import { Transaction, DailyReport, Product, Ingredient, ProductSaleLog, Market } from '@/types';
 
 // ===== Existing Functions =====
 export const calculateKPIs = (transactions: Transaction[], dailyReports: DailyReport[]) => {
@@ -43,7 +43,7 @@ export const getSalesTrend = (transactions: Transaction[]) => {
     return trend;
 };
 
-export const getTopProducts = (logs: any[], products: Product[]) => {
+export const getTopProducts = (logs: ProductSaleLog[], products: Product[]) => {
     const productStats: Record<string, { name: string, revenue: number, profit: number, costPct: number }> = {};
 
     logs.forEach(log => {
@@ -71,8 +71,8 @@ export const getTopProducts = (logs: any[], products: Product[]) => {
                     costPct: price > 0 ? (cost / price) * 100 : 0
                 };
             }
-            const revenue = log.totalRevenue || (log.soldQty * (log.pricePerUnit || 0));
-            const cost = log.totalCost || (log.soldQty * (log.costPerUnit || 0));
+            const revenue = log.totalRevenue || (log.quantitySold * (log.pricePerUnit || 0));
+            const cost = log.totalCost || (log.quantitySold * (log.costPerUnit || 0));
             productStats[key].revenue += revenue;
             productStats[key].profit += (revenue - cost);
         }
@@ -87,7 +87,7 @@ export const getTopProducts = (logs: any[], products: Product[]) => {
     };
 };
 
-export const getMarketPerformance = (dailyReports: DailyReport[], markets: any[]) => {
+export const getMarketPerformance = (dailyReports: DailyReport[], markets: Market[]) => {
     const marketStats: Record<string, { name: string, sales: number, profit: number, waste: number }> = {};
 
     markets.forEach(m => {
@@ -110,7 +110,7 @@ export const getRunway = (emergencyFund: number, dailyBurnRate: number) => {
     return Math.floor(emergencyFund / dailyBurnRate);
 };
 
-export const calculateMenuMatrix = (logs: any[], products: Product[]) => {
+export const calculateMenuMatrix = (logs: ProductSaleLog[], products: Product[]) => {
     const productStats: Record<string, { name: string, soldQty: number, profit: number, contributionMargin: number }> = {};
     let totalSold = 0;
 
@@ -137,9 +137,9 @@ export const calculateMenuMatrix = (logs: any[], products: Product[]) => {
     logs.forEach(log => {
         const key = log.variantId || log.productId;
         if (productStats[key]) {
-            productStats[key].soldQty += log.soldQty;
-            productStats[key].profit += (log.soldQty * productStats[key].contributionMargin);
-            totalSold += log.soldQty;
+            productStats[key].soldQty += log.quantitySold;
+            productStats[key].profit += (log.quantitySold * productStats[key].contributionMargin);
+            totalSold += log.quantitySold;
         }
     });
 
@@ -221,7 +221,7 @@ export const getMarketPerformanceScore = (marketId: string, dailyReports: DailyR
 export const calculateAdvancedForecast = (
     productId: string,
     targetDate: Date,
-    logs: any[],
+    logs: ProductSaleLog[],
     options: {
         weather?: string;
         marketId?: string;
@@ -237,7 +237,7 @@ export const calculateAdvancedForecast = (
     // 1. Base Forecast: Same-day-of-week average (last 4 weeks)
     const targetDay = targetDate.getDay();
     const sameDayLogs = logs.filter(log => {
-        const logDate = new Date(log.date);
+        const logDate = new Date(log.saleDate);
         const matchesProduct = log.productId === productId;
         const matchesDay = logDate.getDay() === targetDay;
         const matchesMarket = marketId ? log.marketId === marketId : true;
@@ -245,7 +245,7 @@ export const calculateAdvancedForecast = (
         return matchesProduct && matchesDay && matchesMarket && isBeforeTarget;
     });
 
-    sameDayLogs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    sameDayLogs.sort((a, b) => new Date(b.saleDate).getTime() - new Date(a.saleDate).getTime());
     const recentLogs = sameDayLogs.slice(0, 4); // Last 4 occurrences
 
     if (recentLogs.length === 0) {
@@ -256,14 +256,14 @@ export const calculateAdvancedForecast = (
         };
     }
 
-    const baseAvg = recentLogs.reduce((sum, log) => sum + log.soldQty, 0) / recentLogs.length;
+    const baseAvg = recentLogs.reduce((sum, log) => sum + log.quantitySold, 0) / recentLogs.length;
 
     // 2. Trend Analysis: เช็คว่ายอดขายเพิ่มขึ้น หรือลดลง
     let trendMultiplier = 1.0;
     if (recentLogs.length >= 3) {
-        const trend1 = recentLogs[0].soldQty;
-        const trend2 = recentLogs[1].soldQty;
-        const trend3 = recentLogs[2].soldQty;
+        const trend1 = recentLogs[0].quantitySold;
+        const trend2 = recentLogs[1].quantitySold;
+        const trend3 = recentLogs[2].quantitySold;
 
         if (trend1 > trend2 && trend2 > trend3) {
             trendMultiplier = 1.10; // Upward trend +10%
@@ -291,7 +291,7 @@ export const calculateAdvancedForecast = (
 
     // 7. Calculate Confidence Score
     const dataPoints = recentLogs.length;
-    const variance = recentLogs.reduce((sum, log) => sum + Math.pow(log.soldQty - baseAvg, 2), 0) / dataPoints;
+    const variance = recentLogs.reduce((sum, log) => sum + Math.pow(log.quantitySold - baseAvg, 2), 0) / dataPoints;
     const stdDev = Math.sqrt(variance);
     const cv = baseAvg > 0 ? (stdDev / baseAvg) : 1; // Coefficient of Variation
 
@@ -321,7 +321,7 @@ export const calculateAdvancedForecast = (
  * Get Sales Pattern for a Product
  * วิเคราะห์รูปแบบการขายของสินค้า (7-30 วัน)
  */
-export const getSalesPattern = (productId: string, logs: any[], days: number = 30) => {
+export const getSalesPattern = (productId: string, logs: ProductSaleLog[], days: number = 30) => {
     const now = new Date();
     const pattern = [];
 
@@ -331,8 +331,8 @@ export const getSalesPattern = (productId: string, logs: any[], days: number = 3
         const dateStr = d.toISOString().split('T')[0];
 
         const daySold = logs
-            .filter(log => log.productId === productId && log.date.startsWith(dateStr))
-            .reduce((sum, log) => sum + log.soldQty, 0);
+            .filter(log => log.productId === productId && log.saleDate.startsWith(dateStr))
+            .reduce((sum, log) => sum + log.quantitySold, 0);
 
         pattern.push({
             date: dateStr,
@@ -348,8 +348,8 @@ export const getSalesPattern = (productId: string, logs: any[], days: number = 3
  * Smart Product Insights
  * วิเคราะห์ประสิทธิภาพสินค้าและให้คำแนะนำ
  */
-export const getSmartProductInsights = (products: Product[], logs: any[]) => {
-    const insights: any[] = [];
+export const getSmartProductInsights = (products: Product[], logs: ProductSaleLog[]) => {
+    const insights: Record<string, unknown>[] = [];
 
     products.forEach(product => {
         if (product.variants && product.variants.length > 0) {
@@ -370,8 +370,8 @@ export const getSmartProductInsights = (products: Product[], logs: any[]) => {
     };
 };
 
-const processProductInsight = (id: string, name: string, price: number, cost: number, logs: any[], insights: any[]) => {
-    const totalSold = logs.reduce((sum, log) => sum + log.soldQty, 0);
+const processProductInsight = (id: string, name: string, price: number, cost: number, logs: ProductSaleLog[], insights: Record<string, unknown>[]) => {
+    const totalSold = logs.reduce((sum, log) => sum + log.quantitySold, 0);
     const avgSold = logs.length > 0 ? totalSold / logs.length : 0;
     const revenue = totalSold * price;
     const profit = revenue - (totalSold * cost);
@@ -411,7 +411,7 @@ const processProductInsight = (id: string, name: string, price: number, cost: nu
 /**
  * Legacy Support: Keep old function for backward compatibility
  */
-export const calculateForecast = (productId: string, date: string, logs: any[], marketId?: string) => {
+export const calculateForecast = (productId: string, date: string, logs: ProductSaleLog[], marketId?: string) => {
     const targetDate = new Date(date);
     const result = calculateAdvancedForecast(productId, targetDate, logs, { marketId });
     return result.quantity;

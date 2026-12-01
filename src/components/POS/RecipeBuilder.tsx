@@ -21,7 +21,7 @@ export const RecipeBuilder: React.FC<RecipeBuilderProps> = ({ product, onRecipeC
         setItems([...items, { ingredientId: '', quantity: 0, unit: 'g' }]);
     };
 
-    const handleItemChange = (index: number, field: keyof RecipeItem, value: any) => {
+    const handleItemChange = (index: number, field: keyof RecipeItem, value: RecipeItem[keyof RecipeItem]) => {
         const newItems = [...items];
         (newItems[index] as any)[field] = value;
 

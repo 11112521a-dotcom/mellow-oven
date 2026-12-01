@@ -1,10 +1,9 @@
-// =============================================================================
-// 🚀 PRODUCTION FORECASTER — WORKER PROXY
-// =============================================================================
+import { ProductionForecast } from './types';
+import { SmartForecastInput } from './smartForecaster';
 
 class ForecasterEngine {
     private worker: Worker | null = null;
-    private callbacks: Map<string, { resolve: (val: any) => void, reject: (err: any) => void }> = new Map();
+    private callbacks: Map<string, { resolve: (val: ProductionForecast[]) => void, reject: (err: unknown) => void }> = new Map();
 
     private ensureWorker() {
         if (!this.worker) {
@@ -31,7 +30,7 @@ class ForecasterEngine {
         return this.worker;
     }
 
-    public async calculateBatchForecasts(inputs: any[], smartMode: boolean): Promise<any[]> {
+    public async calculateBatchForecasts(inputs: SmartForecastInput[], smartMode: boolean): Promise<ProductionForecast[]> {
         return new Promise((resolve, reject) => {
             const worker = this.ensureWorker();
             const requestId = crypto.randomUUID();

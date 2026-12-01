@@ -4,6 +4,7 @@
 // ============================================================
 
 import { StateCreator } from 'zustand';
+import { AppState } from '../types';
 import { supabase } from '../../lib/supabase';
 import { Quotation, QuotationItem, QuotationStatus } from '../../../types';
 
@@ -52,7 +53,7 @@ export function numberToThaiText(num: number): string {
 }
 
 // ===== Helper: Convert snake_case to camelCase =====
-const toCamelCase = (row: any): Quotation => ({
+const toCamelCase = (row: Record<string, any>): Quotation => ({
     id: row.id,
     quotationNumber: row.quotation_number || '',
     customerName: row.customer_name || '',
@@ -86,7 +87,7 @@ export interface QuotationSlice {
 }
 
 // ===== Create Slice =====
-export const createQuotationSlice: StateCreator<QuotationSlice> = (set, get) => ({
+export const createQuotationSlice: StateCreator<AppState, [], [], QuotationSlice> = (set, get) => ({
     quotations: [],
     isLoadingQuotations: false,
 
@@ -153,7 +154,7 @@ export const createQuotationSlice: StateCreator<QuotationSlice> = (set, get) => 
     // Update quotation
     updateQuotation: async (id, updates) => {
         try {
-            const updateData: Record<string, any> = { updated_at: new Date().toISOString() };
+            const updateData: Record<string, unknown> = { updated_at: new Date().toISOString() };
 
             if (updates.customerName !== undefined) updateData.customer_name = updates.customerName;
             if (updates.customerAddress !== undefined) updateData.customer_address = updates.customerAddress;
@@ -166,7 +167,7 @@ export const createQuotationSlice: StateCreator<QuotationSlice> = (set, get) => 
                 updateData.subtotal = subtotal;
                 const discount = updates.discountAmount ?? get().quotations.find(q => q.id === id)?.discountAmount ?? 0;
                 updateData.total_price = subtotal - discount;
-                updateData.total_price_text = numberToThaiText(updateData.total_price);
+                updateData.total_price_text = numberToThaiText(updateData.total_price as number);
             }
             if (updates.discountAmount !== undefined) updateData.discount_amount = updates.discountAmount;
             if (updates.discountNote !== undefined) updateData.discount_note = updates.discountNote;

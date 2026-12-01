@@ -287,7 +287,7 @@ export const createConsignmentSlice: StateCreator<AppState, [], [], ConsignmentS
                 totalCost += (item.quantitySold + item.quantityWaste + (item.quantityGiveaway || 0)) * originalItem.unitCost;
 
                 return (async () => {
-                    const updatePayload: any = {
+                    const updatePayload: Record<string, unknown> = {
                         quantity_sold: item.quantitySold,
                         quantity_waste: item.quantityWaste,
                         quantity_returned: item.quantityReturned,

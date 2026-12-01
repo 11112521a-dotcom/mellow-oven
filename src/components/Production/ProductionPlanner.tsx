@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useStore } from '@/src/store';
-import { calculateOptimalProduction, calculateSmartForecast, calculateEcosystemForecast } from '@/src/lib/forecasting';
+import { calculateOptimalProduction, calculateSmartForecast, calculateEcosystemForecast, extractRealSalesFromEvidence } from '@/src/lib/forecasting';
 import type { ForecastOutput } from '@/src/lib/forecasting';
 import { forecasterEngine } from '@/src/lib/forecasting/forecasterEngine';
 import {
@@ -13,7 +13,8 @@ import {
     fetchWeatherForecast,
     getWeatherEmoji,
     getWeatherFactor,
-    WeatherForecast
+    WeatherForecast,
+    WeatherCondition
 } from '@/src/lib/forecasting/weatherAPI';
 import { Product, Variant } from '@/types';
 
@@ -21,11 +22,11 @@ import {
     XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
     BarChart, Bar, Legend, Area, ComposedChart, Line
 } from 'recharts';
-import { Save, Loader2, Calendar, CloudSun, Store, AlertTriangle, TrendingUp, Package, Target, ArrowUpRight, ArrowDownRight, Sparkles, ChevronDown, Brain, Zap, Info, Rocket, ShieldCheck, Eye, ChevronLeft, Trash2 } from 'lucide-react';
+import { Loader2, Calendar, CloudSun, Store, AlertTriangle, TrendingUp, Package, Target, ArrowUpRight, ArrowDownRight, Sparkles, ChevronDown, Brain, Zap, Info, Rocket, ShieldCheck, Eye, ChevronLeft, Trash2 } from 'lucide-react';
 import { analyzeAccuracy } from '@/src/lib/forecasting/accuracyAnalytics';
 import { AccuracyDashboard } from './AccuracyDashboard';
 import { MarketScheduler } from './MarketScheduler';
-import { AutoMarketTripLogger } from './AutoMarketTripLogger';
+import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
 
 interface ForecastResult {
     productId: string;
@@ -35,8 +36,14 @@ interface ForecastResult {
 }
 
 export const ProductionPlanner: React.FC = () => {
-    const { products, markets, marketSchedules, saveForecast, productSales, dailyReports, productionForecasts, dailyInventory, marketTripLogs, saveMarketTripLog } = useStore();
-    const [activeTab, setActiveTab] = useState<'plan' | 'trips' | 'accuracy' | 'schedule'>('plan');
+    const products = useStore(s => s.products);
+    const markets = useStore(s => s.markets);
+    const marketSchedules = useStore(s => s.marketSchedules);
+    const productSales = useStore(s => s.productSales);
+    const dailyReports = useStore(s => s.dailyReports);
+    const productionForecasts = useStore(s => s.productionForecasts);
+    const dailyInventory = useStore(s => s.dailyInventory);
+    const [activeTab, setActiveTab] = useState<'plan' | 'accuracy' | 'schedule'>('plan');
 
     // State for Production Planner
     const [selectedDate, setSelectedDate] = useState(() => {
@@ -48,13 +55,10 @@ export const ProductionPlanner: React.FC = () => {
     const [selectedMarket, setSelectedMarket] = useState<string>(''); // Start empty, will sync with markets
     const [viewingMarketId, setViewingMarketId] = useState<string | null>(null); // For Accuracy Tab Navigation
     const [isCalculating, setIsCalculating] = useState(false);
-    const [isSaving, setIsSaving] = useState(false);
     const [results, setResults] = useState<ForecastResult[]>([]);
 
-    // Smart Mode & Auto-Pilot State
+    // Smart Mode State
     const [smartMode, setSmartMode] = useState(true); // Default ON
-    const [autoPilot, setAutoPilot] = useState(true); // AI Auto-Pilot ON
-    const [autoSavedDates, setAutoSavedDates] = useState<Record<string, boolean>>({});
     const [smartWeather, setSmartWeather] = useState<WeatherForecast | null>(null);
     const [upcomingEvents, setUpcomingEvents] = useState<ThaiCalendarEvent[]>([]);
     const [isFetchingWeather, setIsFetchingWeather] = useState(false);
@@ -153,9 +157,12 @@ export const ProductionPlanner: React.FC = () => {
         const consignmentMarketIds = new Set(
             markets.filter(m => m.type === 'consignment').map(m => m.id)
         );
-        const regularMarketSales = productSales.filter(s => 
+        const rawRegularMarketSales = productSales.filter(s => 
             !s.marketId || !consignmentMarketIds.has(s.marketId)
         );
+
+        // 🎯 Real Evidence Extractor: ดึงเฉพาะยอดขายจริงที่มีหลักฐาน (บิลฝากขาย/ใบเสร็จ POS/ออเดอร์พิเศษ) สำหรับวันที่ไม่ได้กรอกย้อนหลัง (ไม่มีการเดามั่วเด็ดขาด!)
+        const regularMarketSales = extractRealSalesFromEvidence(rawRegularMarketSales, products, markets);
 
         // แสดงสินค้าที่ active ทั้งหมด
         const filteredProducts = products.filter(p => p.isActive !== false);
@@ -201,7 +208,7 @@ export const ProductionPlanner: React.FC = () => {
 
         try {
             const resultsFromWorker = await forecasterEngine.calculateBatchForecasts(inputsToProcess, smartMode);
-            setResults(resultsFromWorker);
+            setResults(resultsFromWorker as any);
         } catch (error) {
             console.warn('Worker calculation failed, executing fallback calculation on main thread:', error);
             try {
@@ -239,78 +246,8 @@ export const ProductionPlanner: React.FC = () => {
         calculateForecasts();
     }, [calculateForecasts]);
 
-    // AI Auto-Pilot: Auto-save predictions if target date does not have a saved forecast yet
-    // 🛡️ Always Forecast & Save: AI จะทำการทำนายและบันทึกแผนให้อัตโนมัติทุกวันตามตารางเสมอ
-    useEffect(() => {
-        if (!autoPilot || !selectedMarket || selectedMarket === 'all' || results.length === 0 || isCalculating || isSaving) return;
 
-        const dateKey = `${selectedDate}_${selectedMarket}`;
 
-        // 🛑 Check if forecast already exists for this date and market (saved by user or prior AI run)
-        const hasExistingForecast = productionForecasts.some(
-            f => f.forecastForDate === selectedDate && f.marketId === selectedMarket
-        );
-
-        if (!hasExistingForecast && !autoSavedDates[dateKey]) {
-            const validResults = results.filter(r => !r.error && r.forecast && !r.forecast.noData);
-            if (validResults.length > 0) {
-                setIsSaving(true);
-                const promises = validResults.map(r => saveForecast(
-                    r.forecast,
-                    r.productId,
-                    r.productName,
-                    selectedMarket,
-                    getMarketName(selectedMarket),
-                    selectedDate,
-                    selectedWeather
-                ));
-
-                Promise.all(promises).then(() => {
-                    setAutoSavedDates(prev => ({ ...prev, [dateKey]: true }));
-                    setIsSaving(false);
-                    // Also record auto trip log
-                    saveMarketTripLog({
-                        date: selectedDate,
-                        marketId: selectedMarket,
-                        marketName: getMarketName(selectedMarket),
-                        status: 'auto_logged',
-                        isAutoSaved: true
-                    });
-                }).catch(err => {
-                    console.error('Auto-pilot save failed:', err);
-                    setIsSaving(false);
-                });
-            }
-        }
-    }, [selectedDate, selectedMarket, results, isCalculating, isSaving, productionForecasts, autoSavedDates, autoPilot, selectedWeather, saveForecast, saveMarketTripLog]);
-
-    const handleSavePlan = async () => {
-        setIsSaving(true);
-        try {
-            // Optimistic/Parallel Save: Fire all requests at once
-            const savePromises = results
-                .filter(result => !result.error)
-                .map(result => saveForecast(
-                    result.forecast,
-                    result.productId,
-                    result.productName,
-                    selectedMarket,
-                    getMarketName(selectedMarket),
-                    selectedDate,
-                    selectedWeather
-                ));
-
-            await Promise.all(savePromises);
-
-            // Show success feedback
-            alert('บันทึกแผนการผลิตเรียบร้อยแล้ว!');
-        } catch (error) {
-            console.error('Failed to save plan:', error);
-            alert('เกิดข้อผิดพลาดในการบันทึก');
-        } finally {
-            setIsSaving(false);
-        }
-    };
 
     const weatherOptions = [
         { value: 'sunny', label: '☀️ แดดจัด (Sunny)' },
@@ -338,8 +275,12 @@ export const ProductionPlanner: React.FC = () => {
             {/* Header with Tabs */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                    <h2 className="text-2xl font-bold text-cafe-900">Production Planner</h2>
-                    <p className="text-sm text-cafe-500">วางแผนการผลิตอัจฉริยะ</p>
+                    <h2 className="text-2xl font-bold text-cafe-900 tracking-tight flex items-center gap-2">
+                        <span>Production Planner</span>
+                    </h2>
+                    <p className="text-sm text-cafe-600 font-medium mt-0.5">
+                        วางแผนการผลิตอัจฉริยะ <span className="text-cafe-400 font-normal">| Manage your bakery efficiently.</span>
+                    </p>
                 </div>
 
                 <div className="flex bg-cafe-100 p-1 rounded-lg self-start md:self-auto overflow-x-auto">
@@ -348,13 +289,6 @@ export const ProductionPlanner: React.FC = () => {
                         className={`px-4 py-2 rounded-md text-sm font-semibold transition-all whitespace-nowrap ${activeTab === 'plan' ? 'bg-white text-cafe-800 shadow-sm' : 'text-cafe-500 hover:text-cafe-800'}`}
                     >
                         📅 แผนการผลิต
-                    </button>
-
-                    <button
-                        onClick={() => setActiveTab('trips')}
-                        className={`px-4 py-2 rounded-md text-sm font-semibold transition-all whitespace-nowrap ${activeTab === 'trips' ? 'bg-white text-cafe-800 shadow-sm' : 'text-cafe-500 hover:text-cafe-800'}`}
-                    >
-                        🚗 บันทึกออกตลาด
                     </button>
 
                     <button
@@ -373,10 +307,6 @@ export const ProductionPlanner: React.FC = () => {
                 </div>
             </div>
 
-            {activeTab === 'trips' && (
-                <AutoMarketTripLogger />
-            )}
-
             {activeTab === 'schedule' && (
                 <MarketScheduler />
             )}
@@ -384,71 +314,60 @@ export const ProductionPlanner: React.FC = () => {
             {activeTab === 'plan' ? (
                 <div className="space-y-6">
                     {/* Controls Bar */}
-                    <div className="bg-white p-4 rounded-xl border border-cafe-200 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between sticky top-[72px] md:top-4 z-20">
-                        <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto">
-                            <div className="relative">
-                                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-cafe-400" size={18} />
+                    <div className="bg-white p-4 rounded-2xl border border-cafe-200 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between sticky top-[72px] md:top-4 z-30">
+                        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+                            {/* Date Picker */}
+                            <div className="relative bg-cafe-50 border border-cafe-200 rounded-xl px-4 py-2.5 flex items-center gap-2 shadow-sm transition-all hover:bg-cafe-100/50">
+                                <Calendar size={18} className="text-cafe-500 shrink-0" />
                                 <input
                                     type="date"
                                     value={selectedDate}
                                     onChange={(e) => setSelectedDate(e.target.value)}
-                                    className="pl-10 pr-4 py-2 bg-cafe-50 border border-cafe-200 rounded-lg text-sm focus:ring-2 focus:ring-cafe-500 outline-none w-full md:w-auto"
+                                    className="bg-transparent border-none text-cafe-900 font-semibold text-sm focus:ring-0 cursor-pointer outline-none"
                                 />
                             </div>
-                            <div className="relative">
-                                <CloudSun className="absolute left-3 top-1/2 -translate-y-1/2 text-cafe-400" size={18} />
-                                <select
+
+                            {/* Weather Selector - AnimatedSelect */}
+                            <div className="w-52">
+                                <AnimatedSelect
                                     value={selectedWeather}
-                                    onChange={(e) => setSelectedWeather(e.target.value)}
-                                    className="pl-10 pr-10 py-2 bg-cafe-50 border border-cafe-200 rounded-lg text-sm focus:ring-2 focus:ring-cafe-500 outline-none appearance-none w-full md:w-auto"
-                                >
-                                    {weatherOptions.map(opt => (
-                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                    ))}
-                                </select>
-                                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-cafe-400 pointer-events-none" size={16} />
+                                    onChange={setSelectedWeather}
+                                    options={weatherOptions.map(opt => ({
+                                        value: opt.value,
+                                        label: opt.label
+                                    }))}
+                                    icon={CloudSun}
+                                    placeholder="เลือกสภาพอากาศ"
+                                />
                             </div>
-                            <div className="relative">
-                                <Store className="absolute left-3 top-1/2 -translate-y-1/2 text-cafe-400" size={18} />
-                                <select
+
+                            {/* Market Selector - AnimatedSelect */}
+                            <div className="w-56">
+                                <AnimatedSelect
                                     value={selectedMarket}
-                                    onChange={(e) => setSelectedMarket(e.target.value)}
-                                    className="pl-10 pr-10 py-2 bg-cafe-50 border border-cafe-200 rounded-lg text-sm focus:ring-2 focus:ring-cafe-500 outline-none appearance-none w-full md:w-auto"
-                                >
-                                    <option value="">🌐 ทุกตลาด (รวมทั้งหมด)</option>
-                                    {markets
-                                        .filter(m => m.isActive !== false && (m.type === 'market' || !m.type))
-                                        .map(market => (
-                                            <option key={market.id} value={market.id}>{market.name}</option>
-                                        ))}
-                                </select>
-                                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-cafe-400 pointer-events-none" size={16} />
+                                    onChange={setSelectedMarket}
+                                    options={[
+                                        { value: '', label: '🌐 ทุกตลาด (รวมทั้งหมด)' },
+                                        ...markets
+                                            .filter(m => m.isActive !== false && (m.type === 'market' || !m.type))
+                                            .map(market => ({ value: market.id, label: market.name }))
+                                    ]}
+                                    icon={Store}
+                                    placeholder="🌐 ทุกตลาด (รวมทั้งหมด)"
+                                />
                             </div>
 
                             {/* Smart Mode Toggle */}
                             <button
                                 onClick={() => setSmartMode(!smartMode)}
-                                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition-all ${smartMode
-                                    ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow-lg shadow-purple-200'
+                                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all active:scale-95 ${smartMode
+                                    ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow-md shadow-purple-200'
                                     : 'bg-cafe-100 text-cafe-600 hover:bg-cafe-200'
                                     }`}
                             >
                                 <Brain size={18} className={smartMode ? 'animate-pulse' : ''} />
                                 <span className="hidden md:inline">Smart Mode</span>
                                 {smartMode && isFetchingWeather && <Loader2 size={14} className="animate-spin" />}
-                            </button>
-
-                            {/* Auto-Pilot Toggle */}
-                            <button
-                                onClick={() => setAutoPilot(!autoPilot)}
-                                title="โหมด AI ทำนายและบันทึกแผนให้อัตโนมัติ"
-                                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold transition-all ${autoPilot
-                                    ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-200'
-                                    : 'bg-stone-100 text-stone-500 hover:bg-stone-200'
-                                    }`}
-                            >
-                                <Zap size={16} className={autoPilot ? 'text-yellow-300 fill-yellow-300' : ''} />
-                                <span>Auto-Pilot {autoPilot ? 'ON' : 'OFF'}</span>
                             </button>
                         </div>
 
@@ -457,29 +376,12 @@ export const ProductionPlanner: React.FC = () => {
                                 <p className="text-xs text-cafe-500">กำไรคาดการณ์</p>
                                 <p className="text-lg font-bold text-green-600">฿{totalProfit.toLocaleString()}</p>
                             </div>
-                            <button
-                                onClick={handleSavePlan}
-                                disabled={isSaving || isCalculating || results.length === 0}
-                                className="flex items-center gap-2 px-6 py-2.5 bg-cafe-900 text-white rounded-lg hover:bg-cafe-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm active:scale-95"
-                            >
-                                {isSaving ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
-                                <span>บันทึกแผน</span>
-                            </button>
                         </div>
                     </div>
 
 
 
-                    {/* Auto-Pilot Notification Banner */}
-                    {autoPilot && autoSavedDates[`${selectedDate}_${selectedMarket}`] && (
-                        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 px-4 flex items-center justify-between text-emerald-800 text-sm font-medium animate-in fade-in duration-300">
-                            <div className="flex items-center gap-2">
-                                <ShieldCheck size={18} className="text-emerald-600 shrink-0" />
-                                <span>🤖 <strong>AI Auto-Pilot:</strong> ระบบวิเคราะห์ยอดขายและบันทึกแผนการผลิตสำหรับวันที่นี้ให้อัตโนมัติเรียบร้อยแล้ว</span>
-                            </div>
-                            <span className="text-xs bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full font-bold">บันทึกสำเร็จ</span>
-                        </div>
-                    )}
+
 
                     {/* AI Insight Panel - How AI Calculates */}
                     {results.length > 0 && !isCalculating && (
@@ -619,11 +521,11 @@ export const ProductionPlanner: React.FC = () => {
                                                     <span className="text-[9px] text-sky-600 font-normal">ความเห็นพ้อง {smartWeather.consensusAgreement}%</span>
                                                 </p>
                                                 <div className="space-y-1.5">
-                                                    {smartWeather.sources?.map((src: any, idx: number) => (
+                                                    {smartWeather.sources?.map((src: { sourceName: string; condition: string; temperature: number; precipitation: number; humidity: number; description: string }, idx: number) => (
                                                         <div key={idx} className="flex flex-col text-[10px] bg-slate-50/70 p-1.5 rounded border border-slate-100">
                                                             <div className="flex justify-between items-center font-medium text-slate-700">
                                                                 <span>{src.sourceName}</span>
-                                                                <span>{getWeatherEmoji(src.condition)} {src.condition.toUpperCase()}</span>
+                                                                <span>{getWeatherEmoji(src.condition as WeatherCondition)} {src.condition.toUpperCase()}</span>
                                                             </div>
                                                             <div className="flex justify-between text-slate-400 mt-0.5 text-[9px]">
                                                                 <span>🌡️ {src.temperature}°C</span>
@@ -744,15 +646,19 @@ export const ProductionPlanner: React.FC = () => {
                                                         </span>
 
                                                         {/* 🚀 Momentum Badge */}
-                                                        {(result.forecast as any).momentumTrend && Math.abs((result.forecast as any).momentumTrend) > 0.15 && (
-                                                            <span className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium ${(result.forecast as any).momentumTrend > 0 ? 'bg-purple-100 text-purple-700 border border-purple-200' : 'bg-red-100 text-red-700 border border-red-200'}`}>
-                                                                <Rocket size={10} className={(result.forecast as any).momentumTrend < 0 ? 'rotate-180' : ''} />
-                                                                Momentum
-                                                            </span>
-                                                        )}
+                                                        {(() => {
+                                                            const momentum = (result.forecast as any).momentumTrend || 0;
+                                                            if (!momentum || Math.abs(momentum) <= 0.15) return null;
+                                                            return (
+                                                                <span className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium ${momentum > 0 ? 'bg-purple-100 text-purple-700 border border-purple-200' : 'bg-red-100 text-red-700 border border-red-200'}`}>
+                                                                    <Rocket size={10} className={momentum < 0 ? 'rotate-180' : ''} />
+                                                                    Momentum
+                                                                </span>
+                                                            );
+                                                        })()}
 
                                                         {/* 🛡️ Volatility Badge */}
-                                                        {(result.forecast as any).isHighVolatility && (
+                                                        {(result.forecast as { isHighVolatility?: boolean }).isHighVolatility && (
                                                             <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 border border-orange-200 font-medium">
                                                                 <ShieldCheck size={10} />
                                                                 Volatility Shield
@@ -760,7 +666,7 @@ export const ProductionPlanner: React.FC = () => {
                                                         )}
 
                                                         {/* 👁️ Uncensored Demand Badge */}
-                                                        {(result.forecast as any).patternAdjustments?.some((a: any) => a.source.includes('Bias') || a.source.includes('กู้คืน')) && (
+                                                        {(result.forecast as { patternAdjustments?: { source: string }[] }).patternAdjustments?.some(a => a.source.includes('Bias') || a.source.includes('กู้คืน')) && (
                                                             <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200 font-medium">
                                                                 <Eye size={10} />
                                                                 Uncensored
@@ -796,11 +702,11 @@ export const ProductionPlanner: React.FC = () => {
                                                 {/* Stats Row - 2 columns only */}
                                                 <div className="grid grid-cols-2 gap-3 mb-4">
                                                     <div className="text-center p-3 bg-gradient-to-br from-rose-50 to-pink-50 rounded-xl">
-                                                        <p className="text-2xl font-bold text-rose-500">{isNaN(result.forecast.stockoutProbability) ? '0' : (result.forecast.stockoutProbability * 100).toFixed(0)}%</p>
+                                                        <p className="text-2xl font-bold text-rose-500">{isNaN((result.forecast as Record<string, any>).stockoutProbability) ? '0' : (((result.forecast as Record<string, any>).stockoutProbability || 0) * 100).toFixed(0)}%</p>
                                                         <p className="text-xs text-rose-400">ขาด</p>
                                                     </div>
                                                     <div className="text-center p-3 bg-gradient-to-br from-amber-50 to-orange-50 rounded-xl">
-                                                        <p className="text-2xl font-bold text-amber-500">{isNaN(result.forecast.wasteProbability) ? '0' : (result.forecast.wasteProbability * 100).toFixed(0)}%</p>
+                                                        <p className="text-2xl font-bold text-amber-500">{isNaN((result.forecast as Record<string, any>).wasteProbability) ? '0' : (((result.forecast as Record<string, any>).wasteProbability || 0) * 100).toFixed(0)}%</p>
                                                         <p className="text-xs text-amber-400">เหลือ</p>
                                                     </div>
                                                 </div>
@@ -820,13 +726,13 @@ export const ProductionPlanner: React.FC = () => {
                                                         📊 วิธีคิด
                                                     </summary>
                                                     <div className="mt-2 pt-2 border-t border-gray-100 text-xs text-gray-600 space-y-2">
-                                                        {smartMode && (result.forecast as any).explanation ? (
+                                                        {smartMode && (result.forecast as Record<string, any>).explanation ? (
                                                             <div className="p-2.5 bg-purple-50/70 rounded-xl space-y-1.5 border border-purple-100">
                                                                 <p className="font-bold text-purple-950 mb-1 flex items-center gap-1">
                                                                     <Brain size={12} className="text-purple-600 animate-pulse" /> 
                                                                     การวิเคราะห์ AI (Smart Mode):
                                                                 </p>
-                                                                {(result.forecast as any).explanation.map((exp: string, idx: number) => (
+                                                                {(result.forecast as unknown as { explanation: string[] }).explanation.map((exp: string, idx: number) => (
                                                                     <div key={idx} className="flex items-start gap-1.5 text-[10px] text-purple-900 font-medium">
                                                                         <span className="text-purple-500">•</span>
                                                                         <span>{exp}</span>
@@ -1003,8 +909,8 @@ export const ProductionPlanner: React.FC = () => {
                                                 />
                                                 <Tooltip
                                                     contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)' }}
-                                                    formatter={(value: any, name: string) => {
-                                                        if (name === 'Accuracy') return [`${parseFloat(value).toFixed(1)}%`, '🎯 ความแม่นยำ'];
+                                                    formatter={(value: string | number, name: string) => {
+                                                        if (name === 'Accuracy') return [`${parseFloat(String(value)).toFixed(1)}%`, '🎯 ความแม่นยำ'];
                                                         if (name === 'Money Lost') return [`฿${value.toLocaleString()}`, '💸 มูลค่าความเสียหาย'];
                                                         return [value, name];
                                                     }}

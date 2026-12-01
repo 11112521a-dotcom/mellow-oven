@@ -108,9 +108,8 @@ export const PurchaseOrderForm: React.FC = () => {
                             text: 'รายการสั่งซื้อวัตถุดิบ Mellow Oven'
                         });
                         return; // Shared successfully
-                    } catch (shareError: any) {
-                        // User cancelled share or it failed
-                        if (shareError.name === 'AbortError') return;
+                    } catch (shareError: unknown) {
+                        if (shareError instanceof Error && shareError.name === 'AbortError') return;
                     }
                 }
 

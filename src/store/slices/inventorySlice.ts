@@ -3,7 +3,7 @@ import { AppState, InventorySlice } from '../types';
 import { supabase } from '../../lib/supabase';
 import { mapDailyInventory } from '../helpers/mappers';
 import { Ingredient } from '../../../types';
-
+import { reconcileForecastsForSalesDate } from '../../lib/forecasting/reactiveReconciler';
 export const createInventorySlice: StateCreator<AppState, [], [], InventorySlice> = (set, get) => ({
     ingredients: [],
     purchaseOrders: [],
@@ -888,5 +888,8 @@ export const createInventorySlice: StateCreator<AppState, [], [], InventorySlice
             fetchData(),
             fetchDailyInventory(date)
         ]);
+
+        // 🛡️ 6. Reactive Reconciler
+        await reconcileForecastsForSalesDate(date, marketId);
     }
 });

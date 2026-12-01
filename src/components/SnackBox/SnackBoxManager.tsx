@@ -13,10 +13,13 @@ import {
     Package, Plus, Loader2, Search,
     AlertCircle, ShoppingBag, LayoutGrid, ClipboardList
 } from 'lucide-react';
-import { SnackBoxSet, SnackBoxSetItem, SnackBoxOrderStatus } from '../../../types';
+
+
+import { SnackBoxOrder, SnackBoxSet, SnackBoxSetItem, SnackBoxOrderStatus, PackagingOption } from '../../../types';
 
 export const SnackBoxManager: React.FC = () => {
     const {
+        // Snack Box Sets
         snackBoxSets,
         packagingOptions,
         isLoadingSnackBox,
@@ -32,7 +35,7 @@ export const SnackBoxManager: React.FC = () => {
         updateSnackBoxOrderStatus,
         confirmAndRecordProfit,
         deleteSnackBoxOrder
-    } = useStore() as any;
+    } = useStore();
 
     const [activeTab, setActiveTab] = useState<'sets' | 'orders'>('sets');
     const [searchTerm, setSearchTerm] = useState('');
@@ -55,7 +58,7 @@ export const SnackBoxManager: React.FC = () => {
     );
 
     // Filter orders
-    const filteredOrders = (snackBoxOrders || []).filter((o: any) =>
+    const filteredOrders = (snackBoxOrders || []).filter((o: SnackBoxOrder) =>
         orderStatusFilter === 'all' || o.status === orderStatusFilter
     );
 
@@ -112,9 +115,9 @@ export const SnackBoxManager: React.FC = () => {
     // Order stats
     const orderStats = {
         total: (snackBoxOrders || []).length,
-        pending: (snackBoxOrders || []).filter((o: any) => o.status === 'pending').length,
-        confirmed: (snackBoxOrders || []).filter((o: any) => o.status === 'confirmed').length,
-        producing: (snackBoxOrders || []).filter((o: any) => o.status === 'producing').length,
+        pending: (snackBoxOrders || []).filter((o: SnackBoxOrder) => o.status === 'pending').length,
+        confirmed: (snackBoxOrders || []).filter((o: SnackBoxOrder) => o.status === 'confirmed').length,
+        producing: (snackBoxOrders || []).filter((o: SnackBoxOrder) => o.status === 'producing').length,
     };
 
     const tabs = [
@@ -224,7 +227,7 @@ export const SnackBoxManager: React.FC = () => {
                                 <SetMenuCard
                                     key={set.id}
                                     set={set}
-                                    packaging={packagingOptions.find((p: any) => p.id === set.packagingId)}
+                                    packaging={packagingOptions.find((p: PackagingOption) => p.id === set.packagingId)}
                                     onEdit={() => handleEditSet(set)}
                                     onDelete={() => handleDeleteSet(set.id)}
                                 />
@@ -289,7 +292,7 @@ export const SnackBoxManager: React.FC = () => {
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {filteredOrders.map((order: any) => (
+                            {filteredOrders.map((order: SnackBoxOrder) => (
                                 <SnackBoxOrderCard
                                     key={order.id}
                                     order={order}

@@ -1,10 +1,10 @@
 import React from 'react';
-import { Product } from '@/types';
+import { Product, ProductSaleLog } from '@/types';
 import { calculateMenuMatrix } from '@/src/lib/analytics';
 import { Info } from 'lucide-react';
 
 interface MenuMatrixProps {
-    logs: any[];
+    logs: ProductSaleLog[];
     products: Product[];
 }
 
@@ -90,12 +90,18 @@ export const MenuMatrix: React.FC<MenuMatrixProps> = ({ logs, products }) => {
     );
 };
 
-const StrategyCard = ({ title, desc, color }: any) => {
-    const colors: any = {
-        green: 'bg-green-50 border-green-200 text-green-800',
-        yellow: 'bg-yellow-50 border-yellow-200 text-yellow-800',
-        blue: 'bg-blue-50 border-blue-200 text-blue-800',
-        red: 'bg-red-50 border-red-200 text-red-800'
+interface StrategyCardProps {
+    title: string;
+    desc: string;
+    color: 'green' | 'yellow' | 'blue' | 'red';
+}
+
+const StrategyCard = ({ title, desc, color }: StrategyCardProps) => {
+    const colors: Record<'green' | 'yellow' | 'blue' | 'red', string> = {
+        green: 'bg-green-100 text-green-800 border-green-200',
+        yellow: 'bg-yellow-100 text-yellow-800 border-yellow-200',
+        blue: 'bg-blue-100 text-blue-800 border-blue-200',
+        red: 'bg-red-100 text-red-800 border-red-200'
     };
     return (
         <div className={`p-3 rounded-lg border ${colors[color]} text-center`}>

@@ -4,11 +4,14 @@
 
 import { calculateEcosystemForecast } from './aiEcosystem';
 import { calculateOptimalProduction } from './index';
+import { SmartForecastInput } from './smartForecaster';
+import { ProductionForecast } from './types';
+import { Variant } from '../../../types';
 
 export type ForecasterWorkerRequest = {
     type: 'RUN_FORECASTS';
     payload: {
-        inputs: any[];
+        inputs: SmartForecastInput[];
         smartMode: boolean;
     };
 };
@@ -16,7 +19,7 @@ export type ForecasterWorkerRequest = {
 export type ForecasterWorkerResponse = {
     type: 'FORECASTS_RESULT' | 'ERROR';
     requestId: string;
-    forecasts?: any[];
+    forecasts?: ProductionForecast[];
     message?: string;
 };
 
@@ -32,11 +35,11 @@ self.onmessage = async (event: MessageEvent<{ requestId: string } & ForecasterWo
                     if (payload.smartMode) {
                         forecast = await calculateEcosystemForecast(input);
                     } else {
-                        forecast = await calculateOptimalProduction(input);
+                        forecast = await calculateOptimalProduction(input as any);
                     }
                     forecasts.push({
                         productId: input.variantId || input.productId,
-                        productName: input.product?.name + (input.variantId ? ` - ${input.product?.variants?.find((v:any) => v.id === input.variantId)?.name}` : ''),
+                        productName: input.product?.name + (input.variantId ? ` - ${input.product?.variants?.find((v: Variant) => v.id === input.variantId)?.name}` : ''),
                         forecast
                     });
                 } catch (error) {

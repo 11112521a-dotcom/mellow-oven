@@ -70,7 +70,14 @@ export const QuickActions: React.FC<Props> = ({
     );
 };
 
-const ActionButton = ({ icon, label, onClick, color }: any) => (
+interface ActionButtonProps {
+    icon: React.ReactNode;
+    label: string;
+    onClick: () => void;
+    color: string;
+}
+
+const ActionButton = ({ icon, label, onClick, color }: ActionButtonProps) => (
     <button
         onClick={onClick}
         className={`flex items-center gap-2 px-4 py-2 rounded-xl font-medium text-sm whitespace-nowrap transition-colors ${color}`}

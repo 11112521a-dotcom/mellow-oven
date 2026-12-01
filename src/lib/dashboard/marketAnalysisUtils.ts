@@ -16,6 +16,7 @@ import { calculateProductSeasonality, predictProduction } from './forecastingUti
 interface ExtendedProductSaleLog extends ProductSaleLog {
     eatQty?: number;
     giveawayQty?: number;
+    weatherCondition?: string;
 }
 
 // ============================================================
@@ -112,6 +113,7 @@ export interface DailyBreakdown {
     isBestDay: boolean;
     isWorstDay: boolean;
     products: DailyProductDetail[];
+    weatherCondition?: string;
 }
 
 export type InsightType = 'positive' | 'negative' | 'neutral' | 'warning';
@@ -136,6 +138,14 @@ export interface MarketBreakdownItem {
     free: number;
 }
 
+export interface WeatherAnalysis {
+    condition: string;
+    revenue: number;
+    profit: number;
+    quantity: number;
+    daysCount: number;
+}
+
 export interface EnhancedMarketData {
     metrics: EnhancedMarketMetrics;
     productIntelligence: ProductIntelligence;
@@ -144,6 +154,7 @@ export interface EnhancedMarketData {
     insights: MarketInsight[];
     dateRange: { from: string; to: string };
     marketBreakdown?: MarketBreakdownItem[];
+    weatherAnalysis?: WeatherAnalysis[];
 }
 
 // ============================================================
@@ -168,6 +179,7 @@ function calculateDailyBreakdownInternal(sales: ProductSaleLog[], inventory: Dai
         soldQty: number;
         transactionCount: number;
         productMap: Record<string, DailyProductDetail>;
+        weatherCondition?: string;
     }> = {};
 
     sales.forEach(s => {
@@ -211,6 +223,10 @@ function calculateDailyBreakdownInternal(sales: ProductSaleLog[], inventory: Dai
         day.productMap[productKey].eatQty = (day.productMap[productKey].eatQty || 0) + (sExt.eatQty || 0); // NEW
         day.productMap[productKey].giveawayQty = (day.productMap[productKey].giveawayQty || 0) + (sExt.giveawayQty || 0); // NEW
         day.productMap[productKey].wasteQty = (day.productMap[productKey].wasteQty || 0) + (s.wasteQty || 0); // NEW
+
+        if (!day.weatherCondition && sExt.weatherCondition && sExt.weatherCondition !== 'unknown' && sExt.weatherCondition !== 'ฝากขาย' && sExt.weatherCondition !== 'consignment') {
+            day.weatherCondition = sExt.weatherCondition;
+        }
     });
 
     // Merge Inventory ... (rest of function)
@@ -262,7 +278,8 @@ function calculateDailyBreakdownInternal(sales: ProductSaleLog[], inventory: Dai
             margin: data.revenue > 0 ? (data.profit / data.revenue) * 100 : 0,
             isBestDay: false,
             isWorstDay: false,
-            products: Object.values(data.productMap).sort((a, b) => b.revenue - a.revenue)
+            products: Object.values(data.productMap).sort((a, b) => b.revenue - a.revenue),
+            weatherCondition: data.weatherCondition
         }))
         .sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -414,6 +431,30 @@ export function calculateEnhancedMarketData(
         marketBreakdown = Array.from(breakdownMap.values()).sort((a, b) => b.revenue - a.revenue);
     }
 
+    const weatherMap = new Map<string, { revenue: number; profit: number; quantity: number; dates: Set<string> }>();
+    marketSales.forEach(sale => {
+        const saleExt = sale as ExtendedProductSaleLog;
+        const condition = saleExt.weatherCondition;
+        if (!condition || condition === 'unknown' || condition === 'ฝากขาย' || condition === 'consignment') return;
+
+        if (!weatherMap.has(condition)) {
+            weatherMap.set(condition, { revenue: 0, profit: 0, quantity: 0, dates: new Set() });
+        }
+        const w = weatherMap.get(condition)!;
+        w.revenue += sale.totalRevenue;
+        w.profit += sale.grossProfit;
+        w.quantity += sale.quantitySold;
+        w.dates.add(sale.saleDate);
+    });
+    
+    const weatherAnalysis: WeatherAnalysis[] = Array.from(weatherMap.entries()).map(([condition, data]) => ({
+        condition,
+        revenue: data.revenue,
+        profit: data.profit,
+        quantity: data.quantity,
+        daysCount: data.dates.size
+    })).sort((a, b) => b.revenue - a.revenue);
+
     return {
         metrics: resultMetrics,
         productIntelligence: resultIntelligence,
@@ -421,7 +462,8 @@ export function calculateEnhancedMarketData(
         dayOfWeekAnalysis,
         dateRange: { from: fromDate, to: toDate },
         insights: uniqueInsights,
-        marketBreakdown
+        marketBreakdown,
+        weatherAnalysis
     };
 }
 
@@ -618,7 +660,7 @@ const formatCurrencyPDF = (value: number): string => {
 };
 
 export function generateMarketPDFReport(data: EnhancedMarketData): void {
-    const { metrics, productIntelligence, dailyBreakdown, dateRange, insights, marketBreakdown } = data; // Added insights & marketBreakdown
+    const { metrics, productIntelligence, dailyBreakdown, dateRange, insights, marketBreakdown, weatherAnalysis } = data;
     const { allProducts } = productIntelligence;
 
     // Local Formatters
@@ -975,6 +1017,36 @@ export function generateMarketPDFReport(data: EnhancedMarketData): void {
             </div>
         </div>
 
+        <!-- 🌤️ WEATHER ANALYSIS -->
+        ${weatherAnalysis && weatherAnalysis.length > 0 ? `
+        <div class="section-title">🌤️ วิเคราะห์ผลกระทบจากสภาพอากาศ</div>
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 20%">สภาพอากาศ (Condition)</th>
+                        <th class="text-right" style="width: 20%">รายรับรวม (Revenue)</th>
+                        <th class="text-right" style="width: 20%">กำไรสุทธิ (Net Profit)</th>
+                        <th class="text-right" style="width: 20%">รายรับ/วัน (Avg Revenue/Day)</th>
+                        <th class="text-right" style="width: 20%">จำนวนวัน (Days Count)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${weatherAnalysis.map(w => `
+                    <tr>
+                        <td class="text-bold" style="text-transform: capitalize;">${w.condition}</td>
+                        <td class="text-right">${formatCurrencyPDF(w.revenue)}</td>
+                        <td class="text-right text-emerald">${formatCurrencyPDF(w.profit)}</td>
+                        <td class="text-right">${formatCurrencyPDF(w.revenue / w.daysCount)}</td>
+                        <td class="text-right">${w.daysCount}</td>
+                    </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        </div>
+        ` : ''}
+
+
         <!-- 🛍️ PRODUCT ANALYSIS -->
         <div class="section-title">🛍️ วิเคราะห์สินค้า</div>
         <div class="product-cards-grid">
@@ -1070,7 +1142,7 @@ export function generateMarketPDFReport(data: EnhancedMarketData): void {
                             ${day.isBestDay ? '<span style="color:#059669; font-size:9px;">🏆 ดีที่สุด</span>' : ''}
                             ${day.isWorstDay ? '<span style="color:#e11d48; font-size:9px;">📉 แย่ที่สุด</span>' : ''}
                         </div>
-                        <div style="font-size:9px; color:#78716c;">${day.transactionCount} รายการ • ${day.soldQty} ชิ้น</div>
+                        <div style="font-size:9px; color:#78716c;">${day.transactionCount} รายการ • ${day.soldQty} ชิ้น${day.weatherCondition ? ` • อากาศ: <span style="text-transform: capitalize; font-weight: 600;">${day.weatherCondition}</span>` : ''}</div>
                     </div>
                 </div>
                 <div class="text-right">
@@ -1080,7 +1152,6 @@ export function generateMarketPDFReport(data: EnhancedMarketData): void {
             </div>
             <div style="padding: 8px;">
                 <table>
-// ...
                     <thead>
                         <tr>
                             <th style="width: ${metrics.marketId === 'all' ? '25' : '35'}%; background:transparent; padding-top:0;">สินค้า</th>

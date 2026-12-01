@@ -7,6 +7,15 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Agent transient artifacts
+.agents/*/progress.md
+.agents/*/handoff.md
+
 node_modules
 dist
 dist-ssr

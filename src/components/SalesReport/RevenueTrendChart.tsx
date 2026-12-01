@@ -10,8 +10,19 @@ interface RevenueTrendChartProps {
     }>;
 }
 
+export interface CustomTooltipProps {
+    active?: boolean;
+    payload?: Array<{
+        name: string;
+        value: number;
+        color?: string;
+        payload: Record<string, any>;
+    }>;
+    label?: string;
+}
+
 export const RevenueTrendChart: React.FC<RevenueTrendChartProps> = ({ data }) => {
-    const CustomTooltip = ({ active, payload }: any) => {
+    const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
         if (active && payload && payload.length) {
             return (
                 <div className="bg-white p-3 rounded-lg shadow-lg border border-cafe-200">

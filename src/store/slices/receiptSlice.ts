@@ -4,11 +4,12 @@
 // ============================================================
 
 import { StateCreator } from 'zustand';
+import { AppState } from '../types';
 import { supabase } from '../../lib/supabase';
 import { Receipt, PaymentMethod, QuotationItem } from '../../../types';
 
 // Helper: Convert snake_case to camelCase
-const toCamelCase = (row: any): Receipt => ({
+const toCamelCase = (row: Record<string, any>): Receipt => ({
     id: row.id,
     receiptNumber: row.receipt_number,
     quotationId: row.quotation_id,
@@ -35,7 +36,7 @@ export interface ReceiptSlice {
     deleteReceipt: (id: string) => Promise<void>;
 }
 
-export const createReceiptSlice: StateCreator<ReceiptSlice, [], [], ReceiptSlice> = (set, get) => ({
+export const createReceiptSlice: StateCreator<AppState, [], [], ReceiptSlice> = (set, get) => ({
     receipts: [],
     receiptsLoading: false,
 

@@ -10,6 +10,12 @@ import {
 import { AccuracyAnalysisResult, ComparisonRecord } from '@/src/lib/forecasting/accuracyAnalytics';
 import { useStore } from '@/src/store';
 
+interface CustomTooltipEntry {
+    name?: string;
+    value?: number | string;
+    color?: string;
+}
+
 interface Props {
     data: AccuracyAnalysisResult;
     title?: string; // Optional title override
@@ -189,10 +195,12 @@ export const AccuracyDashboard: React.FC<Props> = ({ data, title }) => {
                             />
                             <Tooltip
                                 contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)' }}
-                                formatter={(value: any, name: string) => {
-                                    if (name === 'Accuracy') return [`${parseFloat(value).toFixed(1)}%`, 'ความแม่นยำ'];
-                                    if (name === 'Money Lost') return [`฿${value.toLocaleString()}`, 'เงินจม+หาย'];
-                                    return [value, name];
+                                formatter={(value: string | number, name: string) => {
+                                    const numVal = typeof value === 'number' ? value : parseFloat(value) || 0;
+
+                                    if (name === 'Accuracy') return [`${numVal.toFixed(1)}%`, 'ความแม่นยำ'];
+                                    if (name === 'Money Lost') return [`฿${numVal.toLocaleString()}`, 'เงินจม+หาย'];
+                                    return [numVal, name];
                                 }}
                                 labelFormatter={(label) => new Date(label).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' })}
                             />
@@ -447,7 +455,7 @@ export const AccuracyDashboard: React.FC<Props> = ({ data, title }) => {
                                             return (
                                                 <div className="bg-white/95 backdrop-blur-sm border border-cafe-200 rounded-xl shadow-xl p-4 min-w-[200px]">
                                                     <p className="font-bold text-cafe-900 mb-2 border-b border-cafe-100 pb-2">{label}</p>
-                                                    {payload.map((entry: any, index: number) => (
+                                                    {payload.map((entry: CustomTooltipEntry, index: number) => (
                                                         <div key={index} className="flex items-center justify-between gap-4 mb-1">
                                                             <div className="flex items-center gap-2 text-sm">
                                                                 <div

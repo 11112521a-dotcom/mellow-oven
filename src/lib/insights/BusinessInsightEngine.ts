@@ -7,7 +7,8 @@
 // - #19: No Magic Numbers (constants defined)
 // ============================================================
 
-import { Ingredient, Product, ProductSaleLog, DailyInventory, PurchaseOrder, StockLog } from '../../../types';
+import { Ingredient, Product, ProductSaleLog, DailyInventory, PurchaseOrder, StockLog, Recipe, RecipeItem } from '../../../types';
+import { ProductionForecast } from '../forecasting/types';
 
 // ============================================================
 // Types
@@ -34,7 +35,7 @@ export interface InsightEngineInput {
     purchaseOrders: PurchaseOrder[];
     stockLogs: StockLog[];
     todayStr: string;
-    productionForecasts?: any[]; // Dynamic Procurement: next 7 days forecasts
+    productionForecasts?: ProductionForecast[]; // Dynamic Procurement: next 7 days forecasts
 }
 
 // ============================================================
@@ -141,7 +142,7 @@ function generateStockInsights(
     ingredients: Ingredient[],
     stockLogs: StockLog[],
     products: Product[],
-    productionForecasts?: any[]
+    productionForecasts?: ProductionForecast[]
 ): BusinessInsight[] {
     const insights: BusinessInsight[] = [];
 
@@ -151,7 +152,7 @@ function generateStockInsights(
 
     if (productionForecasts && productionForecasts.length > 0) {
         // Map products and variants for recipe lookups
-        const productRecipes = new Map<string, any>();
+        const productRecipes = new Map<string, Recipe>();
         products.forEach(p => {
             if (p.recipe) productRecipes.set(p.id, p.recipe);
             if (p.variants) {
@@ -168,7 +169,7 @@ function generateStockInsights(
             const recipe = productRecipes.get(f.productId);
             if (recipe && recipe.items && recipe.yield > 0) {
                 hasForecastUsage = true;
-                recipe.items.forEach((item: any) => {
+                recipe.items.forEach((item: RecipeItem) => {
                     const qtyPerPiece = item.quantity / recipe.yield;
                     const needed = f.optimalQuantity * qtyPerPiece;
                     futureIngredientDemand[item.ingredientId] = (futureIngredientDemand[item.ingredientId] || 0) + needed;

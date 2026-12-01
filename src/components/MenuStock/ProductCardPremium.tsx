@@ -32,18 +32,33 @@ const IconButton: React.FC<{
     color: string;
     bgColor: string;
     onClick?: () => void;
-}> = ({ icon, label, value, color, bgColor, onClick }) => (
-    <div
-        className={`flex flex-col items-center gap-1 cursor-pointer hover:scale-105 transition-transform ${onClick ? 'cursor-pointer' : ''}`}
-        onClick={onClick}
-    >
-        <div className={`w-10 h-10 ${bgColor} rounded-full flex items-center justify-center`}>
-            {icon}
+}> = ({ icon, label, value, color, bgColor, onClick }) => {
+    if (onClick) {
+        return (
+            <button
+                type="button"
+                className="flex flex-col items-center gap-1 hover:scale-105 active:scale-95 transition-transform outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-lg p-1"
+                onClick={onClick}
+                aria-label={`${label}: ${value}`}
+            >
+                <div className={`w-10 h-10 ${bgColor} rounded-full flex items-center justify-center`}>
+                    {icon}
+                </div>
+                <span className="text-[10px] text-gray-500">{label}</span>
+                <span className={`text-sm font-bold ${color}`}>{value}</span>
+            </button>
+        );
+    }
+    return (
+        <div className="flex flex-col items-center gap-1">
+            <div className={`w-10 h-10 ${bgColor} rounded-full flex items-center justify-center`}>
+                {icon}
+            </div>
+            <span className="text-[10px] text-gray-500">{label}</span>
+            <span className={`text-sm font-bold ${color}`}>{value}</span>
         </div>
-        <span className="text-[10px] text-gray-500">{label}</span>
-        <span className={`text-sm font-bold ${color}`}>{value}</span>
-    </div>
-);
+    );
+};
 
 export const ProductCardPremium: React.FC<ProductCardPremiumProps> = ({
     item,
@@ -112,10 +127,12 @@ export const ProductCardPremium: React.FC<ProductCardPremiumProps> = ({
 
     return (
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-lg transition-all">
-            {/* Header - Product Info */}
-            <div
-                className="p-4 cursor-pointer hover:bg-gray-50 transition-colors"
+            {/* Header - Product Info Button */}
+            <button
+                type="button"
+                className="w-full p-4 hover:bg-gray-50 transition-colors text-left outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                 onClick={() => setIsExpanded(!isExpanded)}
+                aria-expanded={isExpanded}
             >
                 <div className="flex items-center gap-4">
                     {/* Product Image/Emoji */}
@@ -142,7 +159,7 @@ export const ProductCardPremium: React.FC<ProductCardPremiumProps> = ({
                         />
                     </div>
                 </div>
-            </div>
+            </button>
 
             {/* Stats Row - Always Visible */}
             <div className="px-4 pb-4">

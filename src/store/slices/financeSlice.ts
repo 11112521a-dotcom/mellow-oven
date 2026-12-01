@@ -339,9 +339,15 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         const { jars, jarHistory } = get();
         const today = new Date().toISOString().split('T')[0];
         if (!jarHistory.find(h => h.date === today)) {
-            const balances: Record<string, number> = {};
+            const balances: Record<JarType, number> = {
+                Working: 0,
+                CapEx: 0,
+                Opex: 0,
+                Emergency: 0,
+                Owner: 0
+            };
             jars.forEach(j => balances[j.id] = j.balance);
-            set(state => ({ jarHistory: [...state.jarHistory, { date: today, balances: balances as any }] }));
+            set(state => ({ jarHistory: [...state.jarHistory, { date: today, balances }] }));
         }
     },
 
@@ -533,7 +539,7 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         };
 
         // Step 4: Perform DB operations (Parallel and Batch)
-        const dbPromises: Promise<any>[] = [];
+        const dbPromises: Promise<unknown>[] = [];
 
         if (profitsToUpsert.length > 0) {
             const dbUpserts = profitsToUpsert.map(p => ({
@@ -560,7 +566,7 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         }
 
         const results = await Promise.all(dbPromises);
-        for (const res of results) {
+        for (const res of results as any[]) {
             if (res?.error) {
                 console.error('Database write error during allocation:', res.error);
                 throw new Error(res.error.message || 'Database write failed');

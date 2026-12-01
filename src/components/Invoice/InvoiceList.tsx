@@ -9,11 +9,12 @@ import { Invoice, InvoiceStatus } from '../../../types';
 import {
     FileText, Search, Eye, Trash2,
     CheckCircle, Clock, AlertTriangle, XCircle,
-    Receipt, Loader2, Send
+    Receipt, Loader2, Send, Filter
 } from 'lucide-react';
 import { InvoicePDF } from './InvoicePDF';
 import { CreateReceiptModal } from '../Receipt/CreateReceiptModal';
 import { DeleteConfirmModal } from '../shared/DeleteConfirmModal';
+import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
 
 const statusConfig: Record<InvoiceStatus, { label: string; color: string; icon: React.ReactNode }> = {
     draft: { label: 'ร่าง', color: 'bg-gray-100 text-gray-700', icon: <FileText size={14} /> },
@@ -96,7 +97,7 @@ export const InvoiceList: React.FC = () => {
                     <FileText className="text-blue-600" size={20} />
                     ใบแจ้งหนี้ ({invoices.length})
                 </h3>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2 items-center">
                     {/* Search */}
                     <div className="relative">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
@@ -105,20 +106,25 @@ export const InvoiceList: React.FC = () => {
                             placeholder="ค้นหา..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            className="pl-9 pr-3 py-2 border rounded-lg w-48"
+                            className="pl-9 pr-3 py-2.5 border border-stone-200 rounded-xl text-sm w-48 focus:ring-2 focus:ring-blue-400 outline-none"
                         />
                     </div>
-                    {/* Filter */}
-                    <select
-                        value={filterStatus}
-                        onChange={(e) => setFilterStatus(e.target.value as InvoiceStatus | 'all')}
-                        className="px-3 py-2 border rounded-lg"
-                    >
-                        <option value="all">ทุกสถานะ</option>
-                        {Object.entries(statusConfig).map(([key, { label }]) => (
-                            <option key={key} value={key}>{label}</option>
-                        ))}
-                    </select>
+                    {/* Filter - AnimatedSelect */}
+                    <div className="w-48">
+                        <AnimatedSelect
+                            value={filterStatus}
+                            onChange={(val) => setFilterStatus(val as InvoiceStatus | 'all')}
+                            options={[
+                                { value: 'all', label: 'ทุกสถานะ' },
+                                ...Object.entries(statusConfig).map(([key, { label }]) => ({
+                                    value: key,
+                                    label
+                                }))
+                            ]}
+                            icon={Filter}
+                            placeholder="ทุกสถานะ"
+                        />
+                    </div>
                 </div>
             </div>
 

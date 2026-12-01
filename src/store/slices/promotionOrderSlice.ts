@@ -4,11 +4,12 @@
 // ============================================================
 
 import { StateCreator } from 'zustand';
+import { AppState } from '../types';
 import { supabase } from '../../lib/supabase';
-import { PromotionOrder, PromotionOrderItem, PromotionOrderStatus } from '../../../types';
+import { PromotionOrder, PromotionOrderItem, PromotionOrderStatus, Variant } from '../../../types';
 
 // ===== Helper: Convert snake_case to camelCase for Order =====
-const toOrderCamelCase = (row: any): PromotionOrder => ({
+const toOrderCamelCase = (row: Record<string, any>): PromotionOrder => ({
     id: row.id,
     orderNumber: row.order_number || '',
     customerName: row.customer_name || '',
@@ -29,7 +30,7 @@ const toOrderCamelCase = (row: any): PromotionOrder => ({
 });
 
 // ===== Helper: Convert snake_case to camelCase for Item =====
-const toItemCamelCase = (row: any): PromotionOrderItem => ({
+const toItemCamelCase = (row: Record<string, any>): PromotionOrderItem => ({
     id: row.id,
     orderId: row.order_id,
     productId: row.product_id,
@@ -39,7 +40,7 @@ const toItemCamelCase = (row: any): PromotionOrderItem => ({
     unitPrice: parseFloat(row.unit_price) || 0,
     lineTotal: parseFloat(row.line_total) || 0,
     productName: row.products?.name,
-    variantName: row.products?.variants?.find((v: any) => v.id === row.variant_id)?.name
+    variantName: row.products?.variants?.find((v: Variant) => v.id === row.variant_id)?.name
 });
 
 // ===== Slice Interface =====
@@ -59,7 +60,7 @@ export interface PromotionOrderSlice {
 }
 
 // ===== Create Slice =====
-export const createPromotionOrderSlice: StateCreator<PromotionOrderSlice> = (set, get) => ({
+export const createPromotionOrderSlice: StateCreator<AppState, [], [], PromotionOrderSlice> = (set, get) => ({
     promotionOrders: [],
     isLoadingPromotionOrders: false,
 
@@ -90,7 +91,7 @@ export const createPromotionOrderSlice: StateCreator<PromotionOrderSlice> = (set
             // Fetch items for all orders
             const orderIds = (ordersData || []).map(o => o.id);
 
-            let itemsData: any[] = [];
+            let itemsData: Record<string, unknown>[] = [];
             if (orderIds.length > 0) {
                 const { data, error: itemsError } = await supabase
                     .from('promotion_order_items')
@@ -181,7 +182,7 @@ export const createPromotionOrderSlice: StateCreator<PromotionOrderSlice> = (set
     // Update order
     updatePromotionOrder: async (id, updates) => {
         try {
-            const updateData: Record<string, any> = { updated_at: new Date().toISOString() };
+            const updateData: Record<string, unknown> = { updated_at: new Date().toISOString() };
 
             if (updates.customerName !== undefined) updateData.customer_name = updates.customerName;
             if (updates.customerPhone !== undefined) updateData.customer_phone = updates.customerPhone;

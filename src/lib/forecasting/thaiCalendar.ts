@@ -12,7 +12,7 @@ export interface ThaiCalendarEvent {
 }
 
 // Thai Holidays for 2025-2027
-const THAI_HOLIDAYS: ThaiCalendarEvent[] = [
+export const THAI_HOLIDAYS: ThaiCalendarEvent[] = [
     // 2025
     { date: '2025-01-01', name: 'วันขึ้นปีใหม่', type: 'holiday', demandFactor: 0.4 }, // Holiday = Bad
     { date: '2025-02-14', name: 'วันวาเลนไทน์', type: 'special', demandFactor: 1.5 },

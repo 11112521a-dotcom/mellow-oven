@@ -142,7 +142,7 @@ export const ConsignmentDashboard: React.FC = () => {
         <div className="space-y-6">
             {/* KPI Stats Grid */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-3xl p-5 text-white shadow-xl shadow-emerald-500/10 relative overflow-hidden group hover:scale-[1.02] transition-transform duration-300">
+                <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-3xl p-5 text-white shadow-lg shadow-emerald-500/20 relative overflow-hidden group hover:-translate-y-0.5 hover:shadow-xl transition-all duration-300">
                     <div className="absolute right-0 bottom-0 translate-x-4 translate-y-4 text-emerald-400 opacity-20 group-hover:scale-110 transition-transform duration-300">
                         <DollarSign size={140} />
                     </div>
@@ -161,7 +161,7 @@ export const ConsignmentDashboard: React.FC = () => {
                     </div>
                 </div>
 
-                <div className="bg-gradient-to-br from-amber-500 to-orange-600 rounded-3xl p-5 text-white shadow-xl shadow-amber-500/10 relative overflow-hidden group hover:scale-[1.02] transition-transform duration-300">
+                <div className="bg-gradient-to-br from-amber-500 to-orange-600 rounded-3xl p-5 text-white shadow-lg shadow-amber-500/20 relative overflow-hidden group hover:-translate-y-0.5 hover:shadow-xl transition-all duration-300">
                     <div className="absolute right-0 bottom-0 translate-x-4 translate-y-4 text-amber-400 opacity-20 group-hover:scale-110 transition-transform duration-300">
                         <ShoppingBag size={140} />
                     </div>
@@ -180,7 +180,7 @@ export const ConsignmentDashboard: React.FC = () => {
                     </div>
                 </div>
 
-                <div className="bg-white rounded-3xl p-5 border border-stone-200 shadow-sm relative overflow-hidden group hover:scale-[1.02] transition-transform duration-300">
+                <div className="bg-white rounded-3xl p-5 border border-stone-200 shadow-sm relative overflow-hidden group hover:-translate-y-0.5 hover:shadow-xl transition-all duration-300">
                     <div className="space-y-2">
                         <div className="flex justify-between items-center">
                             <span className="text-xs font-bold text-stone-400 uppercase tracking-wider">ประสิทธิภาพ (Sell-Through)</span>
@@ -198,7 +198,7 @@ export const ConsignmentDashboard: React.FC = () => {
                     </div>
                 </div>
 
-                <div className="bg-white rounded-3xl p-5 border border-stone-200 shadow-sm relative overflow-hidden group hover:scale-[1.02] transition-transform duration-300">
+                <div className="bg-white rounded-3xl p-5 border border-stone-200 shadow-sm relative overflow-hidden group hover:-translate-y-0.5 hover:shadow-xl transition-all duration-300">
                     <div className="space-y-2">
                         <div className="flex justify-between items-center">
                             <span className="text-xs font-bold text-stone-400 uppercase tracking-wider">อัตราของเสีย & สูญหาย</span>
@@ -227,7 +227,7 @@ export const ConsignmentDashboard: React.FC = () => {
             ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     {/* 1. Revenue & Profit Trend Chart */}
-                    <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4">
+                    <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4 hover:shadow-md transition-all duration-300">
                         <div className="flex justify-between items-center">
                             <h3 className="font-bold text-stone-800 flex items-center gap-2">
                                 <Calendar size={18} className="text-emerald-500" />
@@ -260,7 +260,7 @@ export const ConsignmentDashboard: React.FC = () => {
                     </div>
 
                     {/* 2. Sent Qty Breakdown Pie Chart */}
-                    <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4 flex flex-col justify-between">
+                    <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4 flex flex-col justify-between hover:shadow-md transition-all duration-300">
                         <h3 className="font-bold text-stone-800 flex items-center gap-2">
                             <ShoppingBag size={18} className="text-amber-500" />
                             สัดส่วนผลลัพธ์สินค้าฝากขาย
@@ -292,7 +292,7 @@ export const ConsignmentDashboard: React.FC = () => {
                         </div>
                         <div className="grid grid-cols-2 gap-2 text-xs">
                             {pieData.map((item, idx) => (
-                                <div key={idx} className="flex items-center gap-2 p-1.5 bg-stone-50 rounded-xl">
+                                <div key={idx} className="flex items-center gap-2 p-2 bg-stone-50 border border-stone-100 rounded-2xl">
                                     <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
                                     <div className="min-w-0 flex-1">
                                         <p className="text-stone-500 font-medium truncate">{item.name}</p>
@@ -304,7 +304,7 @@ export const ConsignmentDashboard: React.FC = () => {
                     </div>
 
                     {/* 3. Sales by Branch Bar Chart */}
-                    <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4">
+                    <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4 hover:shadow-md transition-all duration-300">
                         <h3 className="font-bold text-stone-800 flex items-center gap-2">
                             <BarChart3 size={18} className="text-violet-500" />
                             เปรียบเทียบยอดขายรายสาขา
@@ -324,7 +324,7 @@ export const ConsignmentDashboard: React.FC = () => {
                     </div>
 
                     {/* 4. Top 5 Consignment Products Bar Chart */}
-                    <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4">
+                    <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4 hover:shadow-md transition-all duration-300">
                         <h3 className="font-bold text-stone-800 flex items-center gap-2">
                             <ShoppingBag size={18} className="text-pink-500" />
                             5 อันดับสินค้าฝากขายดีที่สุด

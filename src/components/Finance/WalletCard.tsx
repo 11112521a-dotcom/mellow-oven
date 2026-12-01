@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRightLeft, Edit2, Target, Plus } from 'lucide-react';
-import { Jar, JarType } from '@/types';
+import { Jar, JarType, Goal } from '@/types';
 import { formatCurrency } from '@/src/lib/utils';
 import { useStore } from '@/src/store';
 import { GoalCard } from './GoalCard';
@@ -16,7 +16,7 @@ export const WalletCard: React.FC<WalletCardProps> = ({ jar, onTransfer, onEdit 
     const { id, name, balance, allocationPercent, description } = jar;
     const { goals } = useStore();
     const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
-    const [editingGoal, setEditingGoal] = useState<any>(null);
+    const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
 
     const jarGoals = goals.filter(g => g.jarId === id);
 
@@ -36,7 +36,7 @@ export const WalletCard: React.FC<WalletCardProps> = ({ jar, onTransfer, onEdit 
         setIsGoalModalOpen(true);
     };
 
-    const handleEditGoal = (goal: any) => {
+    const handleEditGoal = (goal: Goal) => {
         setEditingGoal(goal);
         setIsGoalModalOpen(true);
     };

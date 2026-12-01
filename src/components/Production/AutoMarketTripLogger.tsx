@@ -7,14 +7,12 @@ import {
 import { MarketTripLog } from '@/types';
 
 export const AutoMarketTripLogger: React.FC = () => {
-    const { 
-        markets, 
-        marketSchedules, 
-        productSales, 
-        productionForecasts, 
-        marketTripLogs, 
-        toggleMarketTripStatus 
-    } = useStore();
+    const markets = useStore(s => s.markets);
+    const marketSchedules = useStore(s => s.marketSchedules);
+    const productSales = useStore(s => s.productSales);
+    const productionForecasts = useStore(s => s.productionForecasts);
+    const marketTripLogs = useStore(s => s.marketTripLogs);
+    const toggleMarketTripStatus = useStore(s => s.toggleMarketTripStatus);
 
     // Generate date range (from past 7 days to future 7 days)
     const dateList = useMemo(() => {

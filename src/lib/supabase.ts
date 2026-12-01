@@ -24,12 +24,12 @@ export const supabase = createClient(supabaseUrl || '', supabaseKey || '');
 // ============================================================
 const PAGE_SIZE = 1000;
 
-export async function fetchAllRows<T>(
+export async function fetchAllRows<T = Record<string, unknown>>(
     tableName: string,
     options?: {
         orderBy?: string;
         ascending?: boolean;
-        filters?: (query: ReturnType<typeof supabase.from>) => ReturnType<typeof supabase.from>;
+        filters?: <Q>(query: Q) => Q;
     }
 ): Promise<T[]> {
     const allRows: T[] = [];
@@ -39,8 +39,7 @@ export async function fetchAllRows<T>(
         const from = page * PAGE_SIZE;
         const to = from + PAGE_SIZE - 1;
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let query: any = supabase.from(tableName).select('*').range(from, to);
+        let query = supabase.from(tableName).select('*').range(from, to);
 
         if (options?.orderBy) {
             query = query.order(options.orderBy, { ascending: options?.ascending ?? true });

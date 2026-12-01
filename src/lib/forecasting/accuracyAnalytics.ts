@@ -34,8 +34,71 @@ export interface ComparisonRecord {
     leftoverQty: number; // NEW: Remaining stock at end of day
 }
 
+export interface MarketAccuracy {
+    marketId?: string;
+    marketName?: string;
+    accuracy?: number;
+    count?: number;
+    sampleSize?: number;
+    totalForecasts?: number;
+    wasteQty?: number;
+    stockoutQty?: number;
+    avgBias?: number;
+}
+
+export interface DayAccuracy {
+    day?: number;
+    dayOfWeek?: number;
+    dayName?: string;
+    accuracy?: number;
+    count?: number;
+    sampleSize?: number;
+}
+
+export interface ProductAccuracy {
+    productId?: string;
+    productName?: string;
+    accuracy?: number;
+    count?: number;
+    sampleSize?: number;
+    avgBias?: number;
+    biasPercent?: number;
+    wasteQty?: number;
+    stockoutQty?: number;
+    wasteCost?: number;
+    stockoutRevenue?: number;
+}
+
+export interface DailyTrend {
+    date?: string;
+    accuracy?: number;
+}
+
+export interface Recommendation {
+    id?: string;
+    title?: string;
+    description?: string;
+    severity?: 'info' | 'warning' | 'danger';
+    type?: string;
+    target?: string;
+    issue?: string;
+    suggestion?: string;
+    priority?: string;
+}
+
+export interface DailyAccuracyComparison {
+    date: string;
+    forecasts: ProductionForecast[];
+    sales: ProductSaleLog[];
+    records: ComparisonRecord[];
+    totalForecastQty: number;
+    totalActualQty: number;
+    accuracy: number;
+    matchCount: number;
+}
+
 export interface AccuracyAnalysisResult {
-    comparisons: any[]; // refine type later if needed
+    comparisons: DailyAccuracyComparison[];
     records: ComparisonRecord[];
     summary: {
         totalDays: number;
@@ -48,11 +111,11 @@ export interface AccuracyAnalysisResult {
         totalWasteCost: number;
         totalStockoutRevenue: number;
     };
-    marketAccuracy: any[];
-    dayAccuracy: any[];
-    productAccuracy: any[];
-    dailyTrend: any[];
-    recommendations: any[];
+    marketAccuracy: MarketAccuracy[];
+    dayAccuracy: DayAccuracy[];
+    productAccuracy: ProductAccuracy[];
+    dailyTrend: DailyTrend[];
+    recommendations: Recommendation[];
 }
 
 export function analyzeAccuracy(

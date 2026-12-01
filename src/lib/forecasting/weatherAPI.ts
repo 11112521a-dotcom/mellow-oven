@@ -1,3 +1,27 @@
+export interface ApiTimeEntry {
+    time: string;
+    data: {
+        instant: {
+            details: {
+                air_temperature?: number;
+                relative_humidity?: number;
+            };
+        };
+        next_1_hours?: {
+            summary?: { symbol_code?: string };
+            details?: { precipitation_amount?: number };
+        };
+        next_6_hours?: {
+            summary?: { symbol_code?: string };
+            details?: { precipitation_amount?: number };
+        };
+        next_12_hours?: {
+            summary?: { symbol_code?: string };
+            details?: { precipitation_amount?: number };
+        };
+    };
+}
+
 // ============================================================
 // 🌤️ Ensemble Weather API Integration (Open-Meteo + MET Norway + Local Climate Baseline)
 // Auto-fetch and resolve weather forecasts using statistical consensus
@@ -159,14 +183,14 @@ async function fetchMetNorwayForecast(
         const timeseries = data.properties.timeseries;
         
         // Filter entries for the target date
-        const dayEntries = timeseries.filter((item: any) => item.time.startsWith(date));
+        const dayEntries = timeseries.filter((item: ApiTimeEntry) => item.time.startsWith(date));
         
         if (dayEntries.length === 0) {
             return null;
         }
         
         // Find entry closest to 12:00 PM local time (05:00 UTC)
-        let middayEntry = dayEntries.find((item: any) => item.time.includes('T05:00:00Z') || item.time.includes('T06:00:00Z'));
+        let middayEntry = dayEntries.find((item: ApiTimeEntry) => item.time.includes('T05:00:00Z') || item.time.includes('T06:00:00Z'));
         if (!middayEntry) {
             middayEntry = dayEntries[Math.floor(dayEntries.length / 2)];
         }
@@ -176,7 +200,7 @@ async function fetchMetNorwayForecast(
         const humidity = details.relative_humidity ?? 70;
         
         // Extract max precipitation predicted for that date
-        const precipValues = dayEntries.map((item: any) => {
+        const precipValues = dayEntries.map((item: ApiTimeEntry) => {
             const next1 = item.data.next_1_hours?.details?.precipitation_amount;
             const next6 = item.data.next_6_hours?.details?.precipitation_amount;
             return next1 ?? next6 ?? 0;

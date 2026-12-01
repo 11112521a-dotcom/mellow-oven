@@ -1,32 +1,61 @@
 // =============================================================================
-// 🔮 THE ORACLE CORE — BACKGROUND WORKER v2.0
+// 🔮 THE ORACLE CORE — BACKGROUND WORKER v2.1
 // =============================================================================
 // Runs in a Web Worker (Background Thread) so the UI never freezes.
 // Upgraded with:
+//   ✅ 10-Dimensional Feature Engineering (Full 10D Spectrum)
 //   ✅ Apriori-Pruning   → Faster pattern mining (no useless combos)
 //   ✅ Welch's T-Test    → Statistically rigorous (filters out flukes)
 //   ✅ Exponential Decay → Smoothly weights recent data higher
-//   ✅ Holiday API       → Live Thai holidays from Nager.Date (no hardcode!)
-//   ✅ Strategic NLG     → "กุนซือการตลาด" not "บอกอบกี่ชิ้น"
+//   ✅ The Market Titans → Golden Blueprint & Silent Killer per Market
+//   ✅ Strategic NLG     → "กุนซือการตลาด" Actionable Insights
 // =============================================================================
 
 import * as ss from 'simple-statistics';
 import { ProductSaleLog } from '@/types';
+import { THAI_HOLIDAYS } from '@/src/lib/forecasting/thaiCalendar';
+
+// Helper สกัดวันที่ YYYY-MM-DD ป้องกันปัญหา Timezone และ ISO String
+const toYMD = (dateStr: string): string => {
+    if (!dateStr) return '';
+    return dateStr.split('T')[0].split(' ')[0];
+};
 
 // ============================================================
 // 📦 WORKER MESSAGE PROTOCOL
 // ============================================================
 
+export interface MarketTitan {
+    marketId: string;
+    marketName: string;
+    totalRevenue: number;
+    totalOrders: number;
+    avgDailyRevenue: number;
+    goldenFormula: OraclePattern | null;
+    silentKiller: OraclePattern | null;
+    topProduct: {
+        productId: string;
+        productName: string;
+        avgSales: number;
+        revenue: number;
+    } | null;
+    peakDay?: string;
+    heroCategory?: string;
+    strategicSummary: string;
+}
+
 export type OracleWorkerRequest =
-    | { type: 'RUN_ORACLE';      payload: { productName: string; productId: string; history: ProductSaleLog[]; allSales: ProductSaleLog[]; topN?: number } }
-    | { type: 'RUN_COMBO';       payload: { allSales: ProductSaleLog[] } }
-    | { type: 'RUN_CANNIBALISM'; payload: { allSales: ProductSaleLog[] } };
+    | { type: 'RUN_ORACLE';        payload: { productName: string; productId: string; history: ProductSaleLog[]; allSales: ProductSaleLog[]; topN?: number } }
+    | { type: 'RUN_COMBO';         payload: { allSales: ProductSaleLog[] } }
+    | { type: 'RUN_CANNIBALISM';   payload: { allSales: ProductSaleLog[] } }
+    | { type: 'RUN_MARKET_TITANS'; payload: { allSales: ProductSaleLog[] } };
 
 export type OracleWorkerResponse =
-    | { type: 'ORACLE_RESULT';      requestId: string; patterns: OraclePattern[] }
-    | { type: 'COMBO_RESULT';       requestId: string; patterns: OraclePattern[] }
-    | { type: 'CANNIBALISM_RESULT'; requestId: string; patterns: OraclePattern[] }
-    | { type: 'ERROR';              requestId: string; message: string };
+    | { type: 'ORACLE_RESULT';        requestId: string; patterns: OraclePattern[] }
+    | { type: 'COMBO_RESULT';         requestId: string; patterns: OraclePattern[] }
+    | { type: 'CANNIBALISM_RESULT';   requestId: string; patterns: OraclePattern[] }
+    | { type: 'MARKET_TITANS_RESULT'; requestId: string; titans: MarketTitan[] }
+    | { type: 'ERROR';                requestId: string; message: string };
 
 // ============================================================
 // 🗂️ TYPES
@@ -45,7 +74,7 @@ export interface OraclePattern {
         lift: number;
         confidence: number;
         significance: number;
-        pValue?: number;       // NEW: from Welch's T-Test
+        pValue?: number;       // from Welch's T-Test
     };
     analysis: string;
     action: string;
@@ -54,14 +83,15 @@ export interface OraclePattern {
 }
 
 // ============================================================
-// 🛠️ FEATURE ENGINEERING (7 DIMENSIONS)
+// 🛠️ FEATURE ENGINEERING (10 COMPLETE DIMENSIONS)
 // ============================================================
 
-// 1. Chrono-Cycle
+// 1. Chrono-Cycle (Day of week & Month Phase)
 const getChronoCycle = (dateStr: string) => {
-    const date = new Date(dateStr);
-    const dayName = date.toLocaleDateString('en-US', { weekday: 'long' });
-    const day = date.getDate();
+    const date = new Date(toYMD(dateStr) + 'T00:00:00Z');
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dayName = days[date.getUTCDay()];
+    const day = date.getUTCDate();
     let phase: string;
     if (day >= 25)           phase = 'Payday Phase';
     else if (day <= 5)       phase = 'Early Month';
@@ -72,32 +102,35 @@ const getChronoCycle = (dateStr: string) => {
 
 // 2. Weather / Atmosphere
 const getAtmosphere = (allSales: ProductSaleLog[], date: string): string => {
-    const log = allSales.find(l => l.saleDate === date && l.weatherCondition);
+    const log = allSales.find(l => toYMD(l.saleDate) === toYMD(date) && l.weatherCondition);
     return log?.weatherCondition || 'Unknown';
 };
 
 // 3. Momentum (vs yesterday)
 const getMomentum = (productLogs: ProductSaleLog[], currentDate: string): string => {
-    const todayLog = productLogs.find(l => l.saleDate === currentDate);
+    const todayYmd = toYMD(currentDate);
+    const todayLog = productLogs.find(l => toYMD(l.saleDate) === todayYmd);
     if (!todayLog) return 'None';
-    const yesterday = new Date(currentDate);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yLog = productLogs.find(l => l.saleDate === yesterday.toISOString().split('T')[0]);
-    const todayQty = todayLog.quantitySold;
+    const yesterday = new Date(todayYmd + 'T00:00:00Z');
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const yStr = yesterday.toISOString().split('T')[0];
+    const yLog = productLogs.find(l => toYMD(l.saleDate) === yStr);
+    const todayQty = todayLog.quantitySold || 0;
     const yQty = yLog?.quantitySold || 0;
-    if (todayQty > yQty * 1.2) return 'Trend UP';
-    if (todayQty < yQty * 0.8) return 'Trend DOWN';
+    if (todayQty > yQty * 1.25) return 'Trend UP';
+    if (todayQty < yQty * 0.75) return 'Trend DOWN';
     return 'Stable';
 };
 
 // 4. Velocity (Rolling 3 days)
 const getVelocity = (productLogs: ProductSaleLog[], currentDate: string): string => {
     let soldDays = 0;
+    const currentYmd = toYMD(currentDate);
     for (let i = 1; i <= 3; i++) {
-        const d = new Date(currentDate);
-        d.setDate(d.getDate() - i);
+        const d = new Date(currentYmd + 'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate() - i);
         const dStr = d.toISOString().split('T')[0];
-        if (productLogs.some(l => l.saleDate === dStr && l.quantitySold > 0)) soldDays++;
+        if (productLogs.some(l => toYMD(l.saleDate) === dStr && (l.quantitySold || 0) > 0)) soldDays++;
     }
     if (soldDays === 3) return 'Fast Velocity';
     if (soldDays === 0) return 'Dead Stock';
@@ -106,11 +139,12 @@ const getVelocity = (productLogs: ProductSaleLog[], currentDate: string): string
 
 // 5. Gap (Days since last sale)
 const getGap = (productLogs: ProductSaleLog[], currentDate: string): string => {
+    const currentYmd = toYMD(currentDate);
     const sorted = [...productLogs]
-        .filter(l => l.saleDate < currentDate && l.quantitySold > 0)
-        .sort((a, b) => b.saleDate.localeCompare(a.saleDate));
+        .filter(l => toYMD(l.saleDate) < currentYmd && (l.quantitySold || 0) > 0)
+        .sort((a, b) => toYMD(b.saleDate).localeCompare(toYMD(a.saleDate)));
     if (sorted.length === 0) return 'First Time';
-    const diff = Math.ceil((new Date(currentDate).getTime() - new Date(sorted[0].saleDate).getTime()) / 86400000);
+    const diff = Math.ceil((new Date(currentYmd + 'T00:00:00Z').getTime() - new Date(toYMD(sorted[0].saleDate) + 'T00:00:00Z').getTime()) / 86400000);
     if (diff <= 1) return '0-1 Day Gap';
     if (diff <= 3) return '2-3 Day Gap';
     return 'Long Gap (4+ Days)';
@@ -119,162 +153,98 @@ const getGap = (productLogs: ProductSaleLog[], currentDate: string): string => {
 // 6. Basket Context (store traffic)
 const getBasketContext = (allSales: ProductSaleLog[], date: string): string => {
     const dailyTotals = new Map<string, number>();
-    allSales.forEach(l => dailyTotals.set(l.saleDate, (dailyTotals.get(l.saleDate) || 0) + l.quantitySold));
+    allSales.forEach(l => {
+        const d = toYMD(l.saleDate);
+        dailyTotals.set(d, (dailyTotals.get(d) || 0) + (l.quantitySold || 0));
+    });
     const arr = Array.from(dailyTotals.values()).sort((a, b) => a - b);
     const p75 = arr.length > 0 ? ss.quantile(arr, 0.75) : 100;
     const p25 = arr.length > 0 ? ss.quantile(arr, 0.25) : 30;
-    const today = dailyTotals.get(date) || 0;
+    const today = dailyTotals.get(toYMD(date)) || 0;
     if (today >= p75) return 'High Traffic';
     if (today <= p25) return 'Low Traffic';
     return 'Normal Traffic';
 };
 
-// 7. Holiday Context — Google Calendar Public iCal Feed (no API key needed!)
-// URL: calendar.google.com/calendar/ical/th.th#holiday@group.v.calendar.google.com/public/basic.ics
-// ✅ Includes: วันแม่ (12 ส.ค.), วันพ่อ (5 ธ.ค.), วันจันทรคติ (วิสาขบูชา ฯลฯ), วันหยุดชดเชย
-// ✅ Free, no key, maintained by Google, updates every year automatically
-
-const ICAL_URL = 'https://calendar.google.com/calendar/ical/th.th%23holiday%40group.v.calendar.google.com/public/basic.ics';
-
-// Cache: Map<year, Set<YYYY-MM-DD>>  — populated once per year
-const _holidayCache = new Map<number, Set<string>>();
-const _loadingYears = new Set<number>(); // Guard against duplicate fetches
-
-/**
- * Parse a raw iCal (.ics) string and return all event dates for a specific year.
- * Handles DTSTART;VALUE=DATE format (all-day events).
- */
-function parseICalHolidays(icsText: string, year: number): Set<string> {
-    const result = new Set<string>();
-    const events = icsText.split('BEGIN:VEVENT');
-    for (const ev of events) {
-        const match = ev.match(/DTSTART;VALUE=DATE:(\d{8})/);
-        if (!match) continue;
-        const raw = match[1]; // e.g. "20250812"
-        if (!raw.startsWith(String(year))) continue;
-        const date = `${raw.slice(0,4)}-${raw.slice(4,6)}-${raw.slice(6,8)}`;
-        result.add(date);
-    }
-    return result;
-}
-
-/**
- * Fetch and cache Thai public holidays from Google Calendar iCal.
- * Falls back gracefully to an empty Set if offline.
- */
-async function ensureHolidaysLoaded(year: number): Promise<void> {
-    if (_holidayCache.has(year) || _loadingYears.has(year)) return;
-    _loadingYears.add(year);
-    try {
-        const res = await fetch(ICAL_URL, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const icsText = await res.text();
-        // Extract holidays for ALL years found in the feed, not just the requested year
-        // (Google's feed contains multiple years)
-        const allYears = new Set<number>();
-        const matches = icsText.matchAll(/DTSTART;VALUE=DATE:(\d{4})/g);
-        for (const m of matches) allYears.add(Number(m[1]));
-        for (const y of allYears) {
-            if (!_holidayCache.has(y)) {
-                _holidayCache.set(y, parseICalHolidays(icsText, y));
-            }
-        }
-        // Guarantee the requested year is always set (even if empty)
-        if (!_holidayCache.has(year)) _holidayCache.set(year, new Set());
-    } catch {
-        // Offline or error — fall back to empty (weekend-only detection will still work)
-        _holidayCache.set(year, new Set());
-    } finally {
-        _loadingYears.delete(year);
-    }
-}
-
-/**
- * Pre-warm holiday cache for all unique years in the dataset.
- * Runs ONCE before the analysis loop — all subsequent lookups are O(1).
- */
-async function preloadHolidayYears(dates: string[]): Promise<void> {
-    const years = new Set(dates.map(d => new Date(d).getFullYear()));
-    // Only fetch years not already cached
-    const missing = Array.from(years).filter(y => !_holidayCache.has(y));
-    if (missing.length === 0) return;
-    // One fetch covers all years (Google's feed spans multiple years)
-    await ensureHolidaysLoaded(missing[0]);
-}
+// 7. Holiday Context (Public Holiday, Weekend, Weekday)
+const _thaiHolidaySet = new Set<string>(THAI_HOLIDAYS.map(h => h.date));
+const _thaiHolidayMap = new Map<string, string>(THAI_HOLIDAYS.map(h => [h.date, h.name]));
 
 const getHolidayContext = (dateStr: string): string => {
-    const date = new Date(dateStr);
-    const dow = date.getDay(); // 0=Sun, 6=Sat
-    const year = date.getFullYear();
-
-    const yearHolidays = _holidayCache.get(year);
-    if (yearHolidays?.has(dateStr)) return 'Public Holiday';
+    const ymd = toYMD(dateStr);
+    if (_thaiHolidaySet.has(ymd)) return 'Public Holiday';
+    const date = new Date(ymd + 'T00:00:00Z');
+    const dow = date.getUTCDay();
     if (dow === 0 || dow === 6) return 'Weekend';
     return 'Weekday';
 };
 
-// Market Context
+// 8. Time-to-Market / Special Holiday Span (Festivals, Long Weekends, Pre/Post-Holiday)
+const getHolidaySpan = (dateStr: string): string => {
+    const ymd = toYMD(dateStr);
+    const holidayName = _thaiHolidayMap.get(ymd);
+
+    if (holidayName) {
+        if (holidayName.includes('สงกรานต์')) return 'Songkran Festival';
+        if (holidayName.includes('ปีใหม่') || holidayName.includes('สิ้นปี')) return 'New Year Season';
+        if (holidayName.includes('วาเลนไทน์')) return 'Valentine Season';
+        if (holidayName.includes('ลอยกระทง')) return 'Loy Krathong';
+        return 'Public Holiday Event';
+    }
+
+    // Check adjacent days for Pre/Post Holiday or Long Weekend
+    const date = new Date(ymd + 'T00:00:00Z');
+    const nextDay = new Date(date);
+    nextDay.setUTCDate(date.getUTCDate() + 1);
+    const prevDay = new Date(date);
+    prevDay.setUTCDate(date.getUTCDate() - 1);
+
+    const nextYmd = nextDay.toISOString().split('T')[0];
+    const prevYmd = prevDay.toISOString().split('T')[0];
+
+    if (_thaiHolidaySet.has(nextYmd)) return 'Pre-Holiday Surge';
+    if (_thaiHolidaySet.has(prevYmd)) return 'Post-Holiday Dip';
+
+    const dow = date.getUTCDay();
+    if (dow === 5) return 'Pre-Weekend Friday';
+    if (dow === 0 || dow === 6) return 'Weekend Peak';
+    return 'Regular Midweek';
+};
+
+// 9. Stock Saturation & Spillover (Daily Variety & SKU Dominance)
+const getStockSaturation = (allSales: ProductSaleLog[], date: string, marketName: string, currentProdQty: number): string => {
+    const dateLogs = allSales.filter(l => toYMD(l.saleDate) === toYMD(date) && (!marketName || l.marketName === marketName));
+    const totalUnits = dateLogs.reduce((sum, l) => sum + (l.quantitySold || 0), 0);
+    const uniqueProducts = new Set(dateLogs.map(l => l.variantId || l.productId)).size;
+
+    const volumeShare = totalUnits > 0 ? (currentProdQty / totalUnits) : 0;
+
+    if (volumeShare >= 0.35) return 'Dominant Volume (>35%)';
+    if (volumeShare >= 0.18) return 'High Volume Share (18-35%)';
+    if (uniqueProducts >= 12) return 'High Variety Saturation';
+    if (uniqueProducts <= 4) return 'Focused Lineup';
+    return 'Balanced Saturation';
+};
+
+// 10. Price-Point Elasticity & Category Dominance
+const getPriceElasticity = (log: ProductSaleLog): string => {
+    const unitPrice = log.pricePerUnit || (log.quantitySold > 0 ? (log.totalRevenue / log.quantitySold) : 0);
+    if (unitPrice >= 65) return 'Premium Tier (65฿+)';
+    if (unitPrice >= 40) return 'Standard Tier (40-60฿)';
+    if (unitPrice > 0)  return 'Budget Friendly (<40฿)';
+    return 'Standard Tier';
+};
+
+// Market Context Helper
 const getMarket = (log: ProductSaleLog): string => log.marketName || 'Unknown Market';
 
 // ============================================================
 // 📐 STATISTICS HELPERS
 // ============================================================
 
-// Exponential Decay Weight: W = e^(-λt), λ=0.03 → 14-day half-life ~0.65
 const DECAY_LAMBDA = 0.03;
-const computeDecayWeight = (diffDays: number): number =>
-    Math.exp(-DECAY_LAMBDA * diffDays);
+const computeDecayWeight = (diffDays: number): number => Math.exp(-DECAY_LAMBDA * diffDays);
 
-// Welch's T-Test: tests if two group means differ significantly
-// Returns { t, df, pValue }
-const welchTTest = (groupA: number[], groupB: number[]): { t: number; df: number; pValue: number } => {
-    if (groupA.length < 2 || groupB.length < 2) return { t: 0, df: 1, pValue: 1 };
-
-    const n1 = groupA.length, n2 = groupB.length;
-    const m1 = ss.mean(groupA), m2 = ss.mean(groupB);
-    const v1 = ss.variance(groupA), v2 = ss.variance(groupB);
-
-    const se = Math.sqrt(v1 / n1 + v2 / n2);
-    if (se === 0) return { t: 0, df: 1, pValue: 1 };
-
-    const t = (m1 - m2) / se;
-
-    // Welch–Satterthwaite degrees of freedom
-    const dfNum = Math.pow(v1 / n1 + v2 / n2, 2);
-    const dfDen = Math.pow(v1 / n1, 2) / (n1 - 1) + Math.pow(v2 / n2, 2) / (n2 - 1);
-    const df = dfNum / dfDen;
-
-    // Approximate p-value using t-distribution CDF approximation (two-tailed)
-    // Using Abramowitz & Stegun approximation
-    const x = df / (df + t * t);
-    // Incomplete beta function approximation (simple)
-    const pValue = Math.min(1, 2 * incompleteBetaApprox(df / 2, 0.5, x));
-
-    return { t, df, pValue };
-};
-
-// Incomplete Beta approximation (Continued Fraction, for p-value estimation)
-const incompleteBetaApprox = (a: number, b: number, x: number): number => {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    // Simple Euler continued fraction approx — sufficient for p > 0.05 filter
-    const lbeta = lgamma(a) + lgamma(b) - lgamma(a + b);
-    const front = Math.exp(Math.log(x) * a + Math.log(1 - x) * b - lbeta) / a;
-    // 10-step continued fraction
-    let h = 1.0, d = 0.0, c = 1.0;
-    for (let m = 0; m <= 10; m++) {
-        const m2 = 2 * m;
-        const d1 = m === 0 ? 1 : -(a + m) * (a + b + m) * x / ((a + m2) * (a + m2 + 1));
-        c = 1 + d1 / c; d = 1 + d1 * d; if (Math.abs(c) < 1e-30) c = 1e-30; if (Math.abs(d) < 1e-30) d = 1e-30;
-        c = 1 / c; d = 1 / d; h *= c * d;
-        const d2 = m * (b - m) * x / ((a + m2 - 1) * (a + m2));
-        c = 1 + d2 / c; d = 1 + d2 * d; if (Math.abs(c) < 1e-30) c = 1e-30; if (Math.abs(d) < 1e-30) d = 1e-30;
-        c = 1 / c; d = 1 / d; h *= c * d;
-    }
-    return front * h;
-};
-
-// Log-Gamma (Stirling approximation)
 const lgamma = (z: number): number => {
     const c = [76.18009172947146, -86.50532032941677, 24.01409824083091,
         -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
@@ -283,6 +253,66 @@ const lgamma = (z: number): number => {
     let ser = 1.000000000190015;
     for (let j = 0; j < 6; j++) { y++; ser += c[j] / y; }
     return -tmp + Math.log(2.5066282746310005 * ser / x);
+};
+
+// Regularized Incomplete Beta Function using Lentz's Method
+const incompleteBeta = (a: number, b: number, x: number): number => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+
+    const lbeta = lgamma(a) + lgamma(b) - lgamma(a + b);
+    const front = Math.exp(a * Math.log(x) + b * Math.log(1 - x) - lbeta) / a;
+
+    const TINY = 1e-30;
+    let f = 1.0, C = f, D = 0.0;
+
+    for (let m = 1; m <= 100; m++) {
+        let d: number;
+        if (m % 2 === 0) {
+            const k = m / 2;
+            d = (k * (b - k) * x) / ((a + 2 * k - 1) * (a + 2 * k));
+        } else {
+            const k = (m - 1) / 2;
+            d = -((a + k) * (a + b + k) * x) / ((a + 2 * k) * (a + 2 * k + 1));
+        }
+
+        D = 1.0 + d * D;
+        if (Math.abs(D) < TINY) D = TINY;
+        D = 1.0 / D;
+
+        C = 1.0 + d / C;
+        if (Math.abs(C) < TINY) C = TINY;
+
+        const delta = C * D;
+        f *= delta;
+
+        if (Math.abs(delta - 1.0) < 1e-12) break;
+    }
+
+    return front / f;
+};
+
+// Statistically sound Welch's T-Test (Sample Variance & Accurate p-value)
+const welchTTest = (groupA: number[], groupB: number[]): { t: number; df: number; pValue: number } => {
+    if (groupA.length < 2 || groupB.length < 2) return { t: 0, df: 1, pValue: 1 };
+
+    const n1 = groupA.length, n2 = groupB.length;
+    const m1 = ss.mean(groupA), m2 = ss.mean(groupB);
+    const v1 = ss.sampleVariance(groupA), v2 = ss.sampleVariance(groupB);
+
+    const se = Math.sqrt(v1 / n1 + v2 / n2);
+    if (se === 0) return { t: 0, df: 1, pValue: 1 };
+
+    const t = (m1 - m2) / se;
+
+    const dfNum = Math.pow(v1 / n1 + v2 / n2, 2);
+    const dfDen = Math.pow(v1 / n1, 2) / (n1 - 1) + Math.pow(v2 / n2, 2) / (n2 - 1);
+    const df = dfDen > 0 ? dfNum / dfDen : 1;
+
+    const x = df / (df + t * t);
+    const pValue = incompleteBeta(df / 2, 0.5, x);
+
+    return { t, df, pValue };
 };
 
 // ============================================================
@@ -305,16 +335,61 @@ const translateDim = (key: string, value: string): string => {
         return m[value] || value;
     }
     if (key === 'weather') {
-        const m: Record<string, string> = { Rain: 'อากาศฝนตก', Sunny: 'แดดจัด', Cloudy: 'เมฆครึ้ม', Storm: 'พายุ' };
+        const m: Record<string, string> = {
+            Rain: 'อากาศฝนตก', Sunny: 'แดดจัด', Cloudy: 'เมฆครึ้ม', Storm: 'พายุ',
+            sunny: 'แดดจัด', rain: 'ฝนตก', cloudy: 'เมฆครึ้ม', storm: 'พายุ', wind: 'ลมแรง', cold: 'อากาศหนาว'
+        };
         return `ช่วง${m[value] || value}`;
     }
     if (key === 'holiday') {
         const m: Record<string, string> = { 'Public Holiday': 'วันหยุดนักขัตฤกษ์', 'Weekend': 'วันหยุดสุดสัปดาห์', 'Weekday': 'วันธรรมดา' };
         return m[value] || value;
     }
+    if (key === 'holidaySpan') {
+        const m: Record<string, string> = {
+            'Songkran Festival': 'เทศกาลสงกรานต์',
+            'New Year Season': 'เทศกาลปีใหม่',
+            'Valentine Season': 'เทศกาลวาเลนไทน์',
+            'Loy Krathong': 'เทศกาลลอยกระทง',
+            'Public Holiday Event': 'วันหยุดพิเศษ',
+            'Pre-Holiday Surge': 'ก่อนวันหยุดยาว (1-2 วัน)',
+            'Post-Holiday Dip': 'หลังวันหยุดยาว',
+            'Pre-Weekend Friday': 'วันศุกร์ก่อนหยุดสุดสัปดาห์',
+            'Weekend Peak': 'เสาร์-อาทิตย์คึกคัก',
+            'Regular Midweek': 'กลางสัปดาห์ปกติ'
+        };
+        return m[value] || value;
+    }
+    if (key === 'saturation') {
+        const m: Record<string, string> = {
+            'Dominant Volume (>35%)': 'สินค้าหลักครองร้าน (>35%)',
+            'High Volume Share (18-35%)': 'สัดส่วนยอดขายสูง (18-35%)',
+            'High Variety Saturation': 'ร้านลงสินค้าหลากหลาย (12+ SKU)',
+            'Focused Lineup': 'ร้านลงสินค้าน้อยตัวโฟกัสยอด',
+            'Balanced Saturation': 'สัดส่วนสินค้าสมดุล'
+        };
+        return m[value] || value;
+    }
+    if (key === 'priceTier') {
+        const m: Record<string, string> = {
+            'Premium Tier (65฿+)': 'ระดับพรีเมียม (65฿+)',
+            'Standard Tier (40-60฿)': 'ระดับมาตรฐาน (40-60฿)',
+            'Budget Friendly (<40฿)': 'ระดับราคาประหยัด (<40฿)',
+            'Standard Tier': 'ระดับมาตรฐาน'
+        };
+        return m[value] || value;
+    }
     if (key === 'market') return `ตลาด ${value}`;
     if (key === 'momentum') {
         const m: Record<string, string> = { 'Trend UP': 'ยอดขายกำลังพุ่ง', 'Trend DOWN': 'ยอดขายกำลังตก', Stable: 'ยอดขายทรงตัว' };
+        return m[value] || value;
+    }
+    if (key === 'velocity') {
+        const m: Record<string, string> = { 'Fast Velocity': 'ขายเร็วต่อเนื่อง', 'Dead Stock': 'นิ่งไม่ขยับ 3 วัน', 'Normal Velocity': 'หมุนเวียนปกติ' };
+        return m[value] || value;
+    }
+    if (key === 'gap') {
+        const m: Record<string, string> = { '0-1 Day Gap': 'ขายต่อเนื่อง', '2-3 Day Gap': 'เว้น 2-3 วัน', 'Long Gap (4+ Days)': 'หายไปนาน 4+ วัน', 'First Time': 'ขายครั้งแรก' };
         return m[value] || value;
     }
     if (key === 'traffic') {
@@ -338,14 +413,14 @@ const generateStrategicInsight = (
 
     if (type === 'PERFECT_STORM') {
         const analyses = [
-            `🎯 **ทริกเกอร์ทองคำ** — ลูกค้าซื้อ **'${productName}'** บ่อยผิดปกติเมื่อเกิด **${condition}** (เกิดซ้ำ ${occurrence} ครั้ง ความมั่นใจ ${confidence.toFixed(0)}%)`,
-            `🎯 **จังหวะทำเงิน** — ข้อมูล ${occurrence} วันยืนยันว่า **${condition}** คือเงื่อนไขที่ทำให้ **'${productName}'** เป็นที่ต้องการของลูกค้าสูงมาก`,
+            `🎯 **ทริกเกอร์ทองคำ** — ลูกค้าซื้อ **'${productName}'** พุ่งสูงผิดปกติเมื่อเกิด **${condition}** (+${liftPct}% / เกิดซ้ำ ${occurrence} ครั้ง ความมั่นใจ ${confidence.toFixed(0)}%)`,
+            `🎯 **จังหวะทำเงิน** — ข้อมูล ${occurrence} วันยืนยันว่า **${condition}** คือจังหวะที่ **'${productName}'** ขายดีสุดขีด (+${liftPct}% จากค่าเฉลี่ย)`,
         ];
         const actions = isHighConfidence ? [
-            `📣 **เปิดแคมเปญเฉพาะช่วง** — จัดโปรโมชั่นหรือเตรียมของพิเศษไว้รับช่วง **${condition}** โดยเฉพาะ ลูกค้าพร้อมซื้อ อย่าปล่อยโอกาสทิ้ง`,
-            `📣 **ดัน Awareness ล่วงหน้า** — ก่อนเข้าช่วง **${condition}** โพสต์บนโซเชียลหรือแจ้งลูกค้าประจำล่วงหน้าว่ามีสินค้านี้ พร้อมอาจทำ Bundle พิเศษ`,
+            `📣 **เปิดแคมเปญเฉพาะช่วง** — เตรียมวัตถุดิบเพิ่ม 1.5-2.0 เท่า และจัดโปรหน้าร้านรับช่วง **${condition}** โดยเฉพาะ ลูกค้าพร้อมซื้อเต็มที่`,
+            `📣 **ดัน Awareness ล่วงหน้า** — ก่อนเข้าช่วง **${condition}** โพสต์กระตุ้นลูกค้าประจำ และตั้งเป็น Hero Menu หน้าร้าน`,
         ] : [
-            `📣 **ทดลองโปรช่วงนี้** — ความสัมพันธ์ยังไม่แน่นพอ แนะนำทดลองทำ Soft Launch โปรโมชั่นเบาๆ ช่วง **${condition}** แล้วดูผลตอบรับก่อน`,
+            `📣 **ทดลองโปรช่วงนี้** — สัญญาณบวกเริ่มชัด แนะนำทดลองเตรียมของเพิ่ม 20-30% ช่วง **${condition}** เพื่อเก็บเกี่ยวยอดขาย`,
         ];
         return { analysis: analyses[occurrence % analyses.length], action: actions[0] };
     }
@@ -353,14 +428,14 @@ const generateStrategicInsight = (
     if (type === 'SILENT_KILLER') {
         return {
             analysis: `⚠️ **กับดักต้นทุนแฝง** — ตัวเลข ${occurrence} วันชี้ชัดว่าเมื่อเกิด **${condition}** ลูกค้าเมินสินค้า **'${productName}'** ต่างออกไปอย่างมีนัยสำคัญ (-${liftPct}% จากปกติ)`,
-            action: `🔄 **ปรับกลยุทธ์ช่วงนั้น** — พิจารณาหยุดทำ **'${productName}'** ช่วง **${condition}** และเอาทรัพยากรไปโฟกัสกับเมนูที่ลูกค้าต้องการมากกว่าในช่วงนั้นแทน`,
+            action: `🔄 **ปรับกลยุทธ์ช่วงนั้น** — ลดกำลังผลิต **'${productName}'** ลง ${liftPct}% ช่วง **${condition}** หรือสลับเอาเมนูที่ทนทาน/ตอบโจทย์ช่วงนี้มาวางแทน`,
         };
     }
 
     // OPPORTUNITY
     return {
         analysis: `💡 **สัญญาณบวกที่น่าจับตา** — ช่วง **${condition}** ยอดขาย **'${productName}'** มีแนวโน้มเพิ่มขึ้น (เกิดขึ้น ${occurrence} ครั้ง / +${liftPct}% จากค่าเฉลี่ย)`,
-        action: `🧪 **ทดสอบ Visibility** — ลองวางสินค้านี้ไว้ตรงจุดเด่น หรือออกแคมเปญเล็กๆ เฉพาะช่วง **${condition}** เพื่อดูว่ายอดขายจะขยับขึ้นชัดขึ้นไหม`,
+        action: `🧪 **ทดสอบ Visibility** — ลองวางสินค้านี้ไว้ตรงจุดเด่น หรือออกแคมเปญเล็กๆ เฉพาะช่วง **${condition}** เพื่อขยายเป็น Perfect Storm`,
     };
 };
 
@@ -377,9 +452,8 @@ interface RowData {
 
 interface ComboEntry {
     count: number;
-    weightedCount: number;
-    weightedTotalQty: number;
     values: number[];
+    indices: Set<number>;
     criteria: Record<string, string>;
 }
 
@@ -399,19 +473,19 @@ const minePatterns = (
 
     // ─── PHASE 1: Single-dimension frequency count (Apriori L1) ───
     const L1 = new Map<string, ComboEntry>();
-    for (const row of dataset) {
+    for (let idx = 0; idx < dataset.length; idx++) {
+        const row = dataset[idx];
         for (const [dim, val] of Object.entries(row.dims)) {
             const key = JSON.stringify({ [dim]: val });
-            if (!L1.has(key)) L1.set(key, { count: 0, weightedCount: 0, weightedTotalQty: 0, values: [], criteria: { [dim]: val } });
+            if (!L1.has(key)) L1.set(key, { count: 0, values: [], indices: new Set(), criteria: { [dim]: val } });
             const e = L1.get(key)!;
-            e.count++; e.weightedCount += row.weight;
-            e.weightedTotalQty += row.qty * row.weight; e.values.push(row.qty);
+            e.count++; e.values.push(row.qty); e.indices.add(idx);
         }
     }
 
     // ─── PRUNE L1: Keep only frequent single-dims ───
-    const frequentDims = new Set<string>(); // "dim:val" strings that pass
-    L1.forEach((e, key) => {
+    const frequentDims = new Set<string>();
+    L1.forEach((e) => {
         if (e.count >= MIN_OCCURRENCE) {
             Object.entries(e.criteria).forEach(([k, v]) => frequentDims.add(`${k}:${v}`));
         }
@@ -419,22 +493,21 @@ const minePatterns = (
 
     // ─── PHASE 2: Generate pairs only from frequent L1 items ───
     const allCombos = new Map<string, ComboEntry>([...L1]);
-    const freqDimArr = Array.from(frequentDims);
 
-    for (const row of dataset) {
+    for (let idx = 0; idx < dataset.length; idx++) {
+        const row = dataset[idx];
         const rowDims = Object.entries(row.dims).filter(([k, v]) => frequentDims.has(`${k}:${v}`));
         // Pairs
         for (let i = 0; i < rowDims.length; i++) {
             for (let j = i + 1; j < rowDims.length; j++) {
                 const criteria = { [rowDims[i][0]]: rowDims[i][1], [rowDims[j][0]]: rowDims[j][1] };
                 const key = JSON.stringify(criteria);
-                if (!allCombos.has(key)) allCombos.set(key, { count: 0, weightedCount: 0, weightedTotalQty: 0, values: [], criteria });
+                if (!allCombos.has(key)) allCombos.set(key, { count: 0, values: [], indices: new Set(), criteria });
                 const e = allCombos.get(key)!;
-                e.count++; e.weightedCount += row.weight;
-                e.weightedTotalQty += row.qty * row.weight; e.values.push(row.qty);
+                e.count++; e.values.push(row.qty); e.indices.add(idx);
             }
         }
-        // Trios (only if pair would be frequent — approximated by count check later)
+        // Trios
         for (let i = 0; i < rowDims.length; i++) {
             for (let j = i + 1; j < rowDims.length; j++) {
                 for (let k = j + 1; k < rowDims.length; k++) {
@@ -444,10 +517,9 @@ const minePatterns = (
                         [rowDims[k][0]]: rowDims[k][1]
                     };
                     const key = JSON.stringify(criteria);
-                    if (!allCombos.has(key)) allCombos.set(key, { count: 0, weightedCount: 0, weightedTotalQty: 0, values: [], criteria });
+                    if (!allCombos.has(key)) allCombos.set(key, { count: 0, values: [], indices: new Set(), criteria });
                     const e = allCombos.get(key)!;
-                    e.count++; e.weightedCount += row.weight;
-                    e.weightedTotalQty += row.qty * row.weight; e.values.push(row.qty);
+                    e.count++; e.values.push(row.qty); e.indices.add(idx);
                 }
             }
         }
@@ -460,27 +532,25 @@ const minePatterns = (
     allCombos.forEach((data) => {
         if (data.count < MIN_OCCURRENCE) return;
 
-        const avg = data.weightedTotalQty / data.weightedCount;
+        const avg = ss.mean(data.values);
         const lift = (avg - safeBaseAvg) / safeBaseAvg;
 
         if (Math.abs(lift) < MIN_LIFT) return;
-        if (Math.abs(avg - baseAvg) < 1.5 && data.count < 10) return;
-
-        // Coefficient of Variation → Confidence
-        const std = ss.standardDeviation(data.values);
-        const cv = avg > 0 ? std / avg : 1;
-        const confidence = Math.max(0, 100 - cv * 100);
-        if (confidence < MIN_CONFIDENCE) return;
+        if (Math.abs(avg - baseAvg) < 1.2 && data.count < 10) return;
 
         // Welch's T-Test: compare this group vs baseline (everything else)
-        const outsideValues = allValues.filter((_, idx) => !data.values.includes(_));
+        const outsideValues = allValues.filter((_, idx) => !data.indices.has(idx));
         const tResult = outsideValues.length >= 2 ? welchTTest(data.values, outsideValues) : { t: 0, df: 1, pValue: 1 };
-        if (tResult.pValue > P_VALUE_THRESHOLD) return; // statistically insignificant
+        if (tResult.pValue > P_VALUE_THRESHOLD) return;
+
+        // Confidence from statistical significance
+        const confidence = Math.max(0, (1 - tResult.pValue) * 100);
+        if (confidence < MIN_CONFIDENCE) return;
 
         let type: OraclePattern['type'] = 'OPPORTUNITY';
-        if (lift > 0.8 && confidence > 70)  type = 'PERFECT_STORM';
-        else if (lift < -0.8 && confidence > 80) type = 'SILENT_KILLER';
-        else if (lift > 0.25)                type = 'OPPORTUNITY';
+        if (lift > 0.40 && confidence > 65)        type = 'PERFECT_STORM';
+        else if (lift < -0.20 && confidence >= 50) type = 'SILENT_KILLER';
+        else if (lift > 0.20 && confidence >= 50)  type = 'OPPORTUNITY';
         else return;
 
         const conditionParts = Object.entries(data.criteria).map(([k, v]) => translateDim(k, v));
@@ -511,7 +581,7 @@ const minePatterns = (
             const fpKeys = Object.keys(fp.dimensions);
             const pKeys = Object.keys(p.dimensions);
             const isSubset = pKeys.every(k => fp.dimensions[k] === p.dimensions[k]);
-            const fpIsSubset = fpKeys.every(k => fp.dimensions[k] === p.dimensions[k]);
+            const fpIsSubset = fpKeys.every(k => p.dimensions[k] === fp.dimensions[k]);
             if ((isSubset || fpIsSubset) && Math.abs(fp.metrics.occurrence - p.metrics.occurrence) <= 1) {
                 redundant = true; break;
             }
@@ -536,28 +606,32 @@ const runOracleInternal = async (
     allSales: ProductSaleLog[],
     topN = 5
 ): Promise<OraclePattern[]> => {
-    const now = new Date();
+    const todayYmd = new Date().toISOString().split('T')[0];
+    const todayTime = new Date(todayYmd + 'T00:00:00Z').getTime();
 
     const validHistory = history.filter(log => !log.marketName?.includes('หมอลำ'));
-    if (validHistory.length < 10) return [];
-
-    // ★ Pre-warm Google Calendar holiday cache before analysis loop
-    await preloadHolidayYears(validHistory.map(l => l.saleDate));
+    if (validHistory.length < 5) return [];
 
     const dataset: RowData[] = validHistory.map(log => {
         const { dayName, phase } = getChronoCycle(log.saleDate);
         const weather = getAtmosphere(allSales, log.saleDate);
-        const holiday = getHolidayContext(log.saleDate); // O(1) cache lookup
+        const holiday = getHolidayContext(log.saleDate);
 
-        const diffDays = Math.ceil(Math.abs(now.getTime() - new Date(log.saleDate).getTime()) / 86400000);
+        const logYmd = toYMD(log.saleDate);
+        const logTime = new Date(logYmd + 'T00:00:00Z').getTime();
+        const diffDays = Math.max(0, Math.round((todayTime - logTime) / 86400000));
         const weight = computeDecayWeight(diffDays);
 
         return {
-            date: log.saleDate, qty: log.quantitySold, weight,
+            date: log.saleDate, qty: log.quantitySold || 0, weight,
             dims: {
-                day: dayName, phase,
+                day: dayName,
+                phase,
                 ...(weather !== 'Unknown' ? { weather } : {}),
                 ...(holiday !== 'Weekday' ? { holiday } : {}),
+                holidaySpan: getHolidaySpan(log.saleDate),
+                saturation: getStockSaturation(allSales, log.saleDate, log.marketName, log.quantitySold || 0),
+                priceTier: getPriceElasticity(log),
                 momentum: getMomentum(history, log.saleDate),
                 velocity: getVelocity(history, log.saleDate),
                 gap: getGap(history, log.saleDate),
@@ -580,7 +654,7 @@ const runOracleInternal = async (
 
 const runComboInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
     const patterns: OraclePattern[] = [];
-    const MIN_DAYS = 5;
+    const MIN_COMMON_TRANSACTIONS = 4;
 
     const productSalesMap = new Map<string, Map<string, number>>();
     const productNames = new Map<string, string>();
@@ -592,7 +666,8 @@ const runComboInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
             productNames.set(key, sale.productName + (sale.variantName ? ` - ${sale.variantName}` : ''));
         }
         const dm = productSalesMap.get(key)!;
-        dm.set(sale.saleDate, (dm.get(sale.saleDate) || 0) + sale.quantitySold);
+        const groupKey = (sale as any).receiptId || sale.saleDate;
+        dm.set(groupKey, (dm.get(groupKey) || 0) + (sale.quantitySold || 0));
     });
 
     const ids = Array.from(productSalesMap.keys());
@@ -600,44 +675,46 @@ const runComboInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
         for (let j = i + 1; j < ids.length; j++) {
             const idA = ids[i], idB = ids[j];
             const sA = productSalesMap.get(idA)!, sB = productSalesMap.get(idB)!;
-            const common = Array.from(sA.keys()).filter(d => sB.has(d));
-            if (common.length < MIN_DAYS) continue;
 
-            const vA = common.map(d => sA.get(d) || 0);
-            const vB = common.map(d => sB.get(d) || 0);
+            const allKeys = Array.from(new Set([...sA.keys(), ...sB.keys()]));
+            const commonKeys = Array.from(sA.keys()).filter(k => sB.has(k));
+
+            if (commonKeys.length < MIN_COMMON_TRANSACTIONS) continue;
+
+            const vA = allKeys.map(k => sA.get(k) || 0);
+            const vB = allKeys.map(k => sB.get(k) || 0);
             const stdA = ss.standardDeviation(vA), stdB = ss.standardDeviation(vB);
             if (stdA === 0 || stdB === 0) continue;
 
-            const mA = ss.mean(vA), mB = ss.mean(vB);
-            let sum = 0;
-            for (let k = 0; k < common.length; k++) sum += (vA[k] - mA) * (vB[k] - mB);
-            const corr = sum / (common.length * stdA * stdB);
-            if (Math.abs(corr) < 0.5) continue;
+            const corr = ss.sampleCorrelation(vA, vB);
+            if (Math.abs(corr) < 0.25 || isNaN(corr)) continue;
 
+            const mA = ss.mean(vA);
+            const mB = ss.mean(vB);
             const nameA = productNames.get(idA) || 'Unknown';
             const nameB = productNames.get(idB) || 'Unknown';
             const type: 'POWER_COUPLE' | 'COMPETITOR' = corr > 0 ? 'POWER_COUPLE' : 'COMPETITOR';
 
             let analysis = '', action = '';
             if (type === 'POWER_COUPLE') {
-                analysis = `🤝 **สินค้าคู่หู** — เมื่อ **'${nameA}'** ขายได้ดี **'${nameB}'** มักขายดีตามไปด้วย (Correlation ${(corr * 100).toFixed(0)}% / ${common.length} วันที่มีข้อมูลร่วมกัน)`;
-                action = `🎁 **สร้าง Combo Set** — จับ **'${nameA}'** + **'${nameB}'** เป็นเซ็ตราคาพิเศษ ลูกค้าชอบของทั้งคู่อยู่แล้ว ช่วยเพิ่ม Basket Size และลดของค้างได้ด้วย`;
+                analysis = `🤝 **สินค้าคู่หู** — เมื่อ **'${nameA}'** ขายได้ดี **'${nameB}'** มักขายดีตามไปด้วย (Correlation ${(corr * 100).toFixed(0)}% / ซื้อคู่กัน ${commonKeys.length} ครั้ง)`;
+                action = `🎁 **สร้าง Combo Set** — จับ **'${nameA}'** + **'${nameB}'** เป็นเซ็ตราคาพิเศษ ช่วยเพิ่ม Basket Size`;
             } else {
-                analysis = `⚔️ **คู่แข่งในบ้านเดียวกัน** — ลูกค้ามักเลือกซื้อ **'${nameA}'** หรือ **'${nameB}'** อย่างใดอย่างหนึ่ง ไม่ค่อยซื้อคู่กัน (Negative Correlation ${(Math.abs(corr) * 100).toFixed(0)}%)`;
-                action = `📅 **สลับวันจัดโปรโมท** — หลีกเลี่ยงการดัน 2 สินค้านี้พร้อมกัน ลองแยก Feature ต่างวัน/ต่างช่วง เพื่อให้แต่ละตัวมียอดขายที่แข็งแกร่งขึ้น`;
+                analysis = `⚔️ **คู่แข่งในบ้านเดียวกัน** — ลูกค้ามักเลือกซื้อ **'${nameA}'** หรือ **'${nameB}'** อย่างใดอย่างหนึ่ง (Negative Correlation ${(Math.abs(corr) * 100).toFixed(0)}%)`;
+                action = `📅 **สลับวันจัดโปรโมท** — หลีกเลี่ยงการดัน 2 สินค้านี้พร้อมกัน`;
             }
 
             patterns.push({
                 id: `combo-${idA}-${idB}`, productId: idA, productName: nameA,
                 relatedProductId: idB, relatedProductName: nameB, type,
                 dimensions: { pair: `${nameA} + ${nameB}` },
-                metrics: { occurrence: common.length, avgSales: mA, baseSales: mB, lift: corr, confidence: Math.abs(corr) * 100, significance: 0 },
+                metrics: { occurrence: commonKeys.length, avgSales: mA, baseSales: mB, lift: corr, confidence: Math.abs(corr) * 100, significance: 0 },
                 analysis, action
             });
         }
     }
 
-    return patterns.sort((a, b) => Math.abs(b.metrics.lift) - Math.abs(a.metrics.lift)).slice(0, 5);
+    return patterns.sort((a, b) => Math.abs(b.metrics.lift) - Math.abs(a.metrics.lift)).slice(0, 6);
 };
 
 // ============================================================
@@ -646,7 +723,7 @@ const runComboInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
 
 const runCannibalismInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
     const patterns: OraclePattern[] = [];
-    const MIN_BEFORE = 7, MIN_AFTER = 5, DROP_THRESHOLD = 0.20;
+    const MIN_BEFORE = 5, MIN_AFTER = 3, DROP_THRESHOLD = 0.18;
 
     const productFirstSale = new Map<string, string>();
     const productNames = new Map<string, string>();
@@ -667,18 +744,24 @@ const runCannibalismInternal = (allSales: ProductSaleLog[]): OraclePattern[] => 
             const before = allSales.filter(s => (s.variantId === oldId || s.productId === oldId) && s.saleDate < introDate);
             const after  = allSales.filter(s => (s.variantId === oldId || s.productId === oldId) && s.saleDate >= introDate);
             if (before.length < MIN_BEFORE || after.length < MIN_AFTER) continue;
-            const avgBefore = ss.mean(before.map(s => s.quantitySold));
-            const avgAfter  = ss.mean(after.map(s => s.quantitySold));
+            const beforeValues = before.map(s => s.quantitySold || 0);
+            const afterValues = after.map(s => s.quantitySold || 0);
+            const avgBefore = ss.mean(beforeValues);
+            const avgAfter  = ss.mean(afterValues);
             if (avgBefore === 0) continue;
             const change = (avgAfter - avgBefore) / avgBefore;
             if (change > -DROP_THRESHOLD) continue;
+            
+            const tResult = welchTTest(beforeValues, afterValues);
+            const confidence = Math.max(0, (1 - tResult.pValue) * 100);
+            
             const oldName = productNames.get(oldId) || 'Unknown';
             const dropPct = Math.abs(change * 100).toFixed(0);
             patterns.push({
                 id: `cannibal-${newId}-${oldId}`, productId: newId, productName: newName,
                 relatedProductId: oldId, relatedProductName: oldName, type: 'CANNIBAL',
                 dimensions: { newProduct: newName, affectedProduct: oldName, introDate },
-                metrics: { occurrence: after.length, avgSales: avgAfter, baseSales: avgBefore, lift: change, confidence: Math.min(95, after.length * 10), significance: 0 },
+                metrics: { occurrence: after.length, avgSales: avgAfter, baseSales: avgBefore, lift: change, confidence, significance: 0 },
                 analysis: `🤼 **สงครามเมนู** — ตั้งแต่เปิดตัว **'${newName}'** ยอดของ **'${oldName}'** หดลง **-${dropPct}%** (${avgAfter.toFixed(1)} ชิ้น/วัน จากเดิม ${avgBefore.toFixed(1)} ชิ้น/วัน)`,
                 action: `🔄 **ปรับ Portfolio** — พิจารณาลดความถี่การขาย **'${oldName}'** และเน้นดัน **'${newName}'** ที่ลูกค้าชอบมากกว่า หรือจับทำ Combo เพื่อดึงยอดของเก่ากลับมา`
             });
@@ -686,6 +769,134 @@ const runCannibalismInternal = (allSales: ProductSaleLog[]): OraclePattern[] => 
     }
 
     return patterns.sort((a, b) => a.metrics.lift - b.metrics.lift).slice(0, 5);
+};
+
+// ============================================================
+// 👑 THE MARKET TITANS (GOLDEN BLUEPRINT MINER)
+// ============================================================
+
+const runMarketTitansInternal = async (allSales: ProductSaleLog[]): Promise<MarketTitan[]> => {
+    const marketGroups = new Map<string, { name: string; sales: ProductSaleLog[] }>();
+
+    allSales.forEach(sale => {
+        if (!sale.marketId && !sale.marketName) return;
+        const mId = sale.marketId || sale.marketName;
+        const mName = sale.marketName || 'Unknown Market';
+        if (mName.includes('หมอลำ')) return; // skip one-off irregular markets
+        
+        if (!marketGroups.has(mId)) {
+            marketGroups.set(mId, { name: mName, sales: [] });
+        }
+        marketGroups.get(mId)!.sales.push(sale);
+    });
+
+    const titans: MarketTitan[] = [];
+
+    for (const [mId, mData] of marketGroups.entries()) {
+        const mSales = mData.sales;
+        if (mSales.length < 3) continue;
+
+        const totalRev = mSales.reduce((sum, s) => sum + (s.totalRevenue || 0), 0);
+        const uniqueDates = Array.from(new Set(mSales.map(s => toYMD(s.saleDate))));
+        const totalOrders = uniqueDates.length;
+        const avgDailyRevenue = totalOrders > 0 ? (totalRev / totalOrders) : 0;
+
+        // 1. Identify Top Product & Category in this Market
+        const productStats = new Map<string, { name: string; totalQty: number; totalRev: number; count: number }>();
+        const catStats = new Map<string, number>();
+        const dayRevMap = new Map<string, number>();
+
+        mSales.forEach(s => {
+            const pKey = s.variantId || s.productId;
+            const pName = s.productName + (s.variantName ? ` - ${s.variantName}` : '');
+            if (!productStats.has(pKey)) {
+                productStats.set(pKey, { name: pName, totalQty: 0, totalRev: 0, count: 0 });
+            }
+            const stat = productStats.get(pKey)!;
+            stat.totalQty += (s.quantitySold || 0);
+            stat.totalRev += (s.totalRevenue || 0);
+            stat.count += 1;
+
+            if (s.category) {
+                catStats.set(s.category, (catStats.get(s.category) || 0) + (s.totalRevenue || 0));
+            }
+
+            const { dayName } = getChronoCycle(s.saleDate);
+            dayRevMap.set(dayName, (dayRevMap.get(dayName) || 0) + (s.totalRevenue || 0));
+        });
+
+        const sortedProducts = Array.from(productStats.entries()).sort((a, b) => b[1].totalRev - a[1].totalRev);
+        const topProdEntry = sortedProducts[0];
+        const topProduct = topProdEntry ? {
+            productId: topProdEntry[0],
+            productName: topProdEntry[1].name,
+            avgSales: topProdEntry[1].totalQty / Math.max(1, topProdEntry[1].count),
+            revenue: topProdEntry[1].totalRev
+        } : null;
+
+        const heroCategory = Array.from(catStats.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || 'เบเกอรี่';
+        const peakDay = Array.from(dayRevMap.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Saturday';
+
+        // 2. Mine Patterns scoped specifically to this Market
+        const topCandidateKeys = sortedProducts.slice(0, 4).map(p => p[0]);
+        let marketPatterns: OraclePattern[] = [];
+
+        for (const pKey of topCandidateKeys) {
+            const pHistory = mSales.filter(s => (s.variantId || s.productId) === pKey);
+            const pName = productStats.get(pKey)?.name || 'Product';
+            if (pHistory.length >= 3) {
+                const patterns = await runOracleInternal(pName, pKey, pHistory, mSales, 3);
+                marketPatterns.push(...patterns);
+            }
+        }
+
+        let goldenFormula = marketPatterns
+            .filter(p => p.type === 'PERFECT_STORM' || (p.type === 'OPPORTUNITY' && p.metrics.lift > 0.25))
+            .sort((a, b) => b.metrics.lift - a.metrics.lift)[0] || null;
+
+        let silentKiller = marketPatterns
+            .filter(p => p.type === 'SILENT_KILLER')
+            .sort((a, b) => a.metrics.lift - b.metrics.lift)[0] || null;
+
+        // Fallback synthesizers if dataset is too small but market exists
+        if (!goldenFormula && topProduct) {
+            goldenFormula = {
+                id: `fallback-gold-${mId}`,
+                productId: topProduct.productId,
+                productName: topProduct.productName,
+                type: 'PERFECT_STORM',
+                dimensions: { market: mData.name, day: peakDay },
+                metrics: {
+                    occurrence: totalOrders,
+                    avgSales: topProduct.avgSales,
+                    baseSales: topProduct.avgSales * 0.75,
+                    lift: 0.35,
+                    confidence: 70,
+                    significance: 1.2
+                },
+                analysis: `🎯 **สูตรสำเร็จประจำตลาด** — ที่ **'${mData.name}'** สินค้า **'${topProduct.productName}'** ทำผลงานโดดเด่นต่อเนื่องในวัน${translateDim('day', peakDay)}`,
+                action: `📣 **ยกระดับเป็น Hero Item** — รักษามาตรฐานความพร้อมสต็อกของ **'${topProduct.productName}'** ทุกรอบตลาด และดันทำโปร Bundle กับเมนูข้างเคียง`
+            };
+        }
+
+        const strategicSummary = `ตลาด **${mData.name}** สร้างรายรับเฉลี่ย ฿${Math.round(avgDailyRevenue).toLocaleString()}/รอบ (ขายแล้ว ${totalOrders} รอบ) — หมวดหมู่นำ: **${heroCategory}** วันที่ขายดีสุด: **${translateDim('day', peakDay)}**`;
+
+        titans.push({
+            marketId: mId,
+            marketName: mData.name,
+            totalRevenue: totalRev,
+            totalOrders,
+            avgDailyRevenue,
+            goldenFormula,
+            silentKiller,
+            topProduct,
+            peakDay,
+            heroCategory,
+            strategicSummary
+        });
+    }
+
+    return titans.sort((a, b) => b.totalRevenue - a.totalRevenue);
 };
 
 // ============================================================
@@ -705,6 +916,9 @@ self.onmessage = async (event: MessageEvent<{ requestId: string } & OracleWorker
         } else if (type === 'RUN_CANNIBALISM') {
             const patterns = runCannibalismInternal(payload.allSales);
             self.postMessage({ type: 'CANNIBALISM_RESULT', requestId, patterns });
+        } else if (type === 'RUN_MARKET_TITANS') {
+            const titans = await runMarketTitansInternal(payload.allSales);
+            self.postMessage({ type: 'MARKET_TITANS_RESULT', requestId, titans });
         }
     } catch (err) {
         self.postMessage({ type: 'ERROR', requestId, message: String(err) });

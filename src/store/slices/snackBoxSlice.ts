@@ -4,11 +4,12 @@
 // ============================================================
 
 import { StateCreator } from 'zustand';
+import { AppState } from '../types';
 import { supabase } from '../../lib/supabase';
 import { SnackBoxSet, SnackBoxSetItem, PackagingOption } from '../../../types';
 
 // ===== Helper: Convert snake_case to camelCase for Set =====
-const toSetCamelCase = (row: any): SnackBoxSet => ({
+const toSetCamelCase = (row: Record<string, any>): SnackBoxSet => ({
     id: row.id,
     name: row.name,
     nameThai: row.name_thai || '',
@@ -25,7 +26,7 @@ const toSetCamelCase = (row: any): SnackBoxSet => ({
 });
 
 // ===== Helper: Convert snake_case to camelCase for Set Item =====
-const toItemCamelCase = (row: any): SnackBoxSetItem => ({
+const toItemCamelCase = (row: Record<string, any>): SnackBoxSetItem => ({
     id: row.id,
     setId: row.set_id,
     category: row.category || '',
@@ -36,7 +37,7 @@ const toItemCamelCase = (row: any): SnackBoxSetItem => ({
 });
 
 // ===== Helper: Convert snake_case to camelCase for Packaging =====
-const toPackagingCamelCase = (row: any): PackagingOption => ({
+const toPackagingCamelCase = (row: Record<string, any>): PackagingOption => ({
     id: row.id,
     name: row.name,
     extraCost: parseFloat(row.extra_cost) || 0,
@@ -59,7 +60,7 @@ export interface SnackBoxSlice {
 }
 
 // ===== Create Slice =====
-export const createSnackBoxSlice: StateCreator<SnackBoxSlice> = (set, get) => ({
+export const createSnackBoxSlice: StateCreator<AppState, [], [], SnackBoxSlice> = (set, get) => ({
     snackBoxSets: [],
     packagingOptions: [],
     isLoadingSnackBox: false,
@@ -174,7 +175,7 @@ export const createSnackBoxSlice: StateCreator<SnackBoxSlice> = (set, get) => ({
     updateSnackBoxSet: async (id, updates, items) => {
         try {
             // Build update object
-            const updateData: Record<string, any> = { updated_at: new Date().toISOString() };
+            const updateData: Record<string, unknown> = { updated_at: new Date().toISOString() };
 
             if (updates.name !== undefined) updateData.name = updates.name;
             if (updates.nameThai !== undefined) updateData.name_thai = updates.nameThai;

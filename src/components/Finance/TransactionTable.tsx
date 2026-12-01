@@ -1,9 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { Transaction } from '@/types';
 import { formatDate, formatCurrency } from '@/src/lib/utils';
-import { ArrowUpRight, ArrowDownLeft, ArrowRightLeft, Search, TrendingUp, Edit2, Trash2, Calendar, Tag, Wallet } from 'lucide-react';
+import { ArrowUpRight, ArrowDownLeft, ArrowRightLeft, Search, TrendingUp, Edit2, Trash2, Calendar, Tag, Wallet, Filter } from 'lucide-react';
 import { useStore } from '@/src/store';
 import { EditTransactionModal } from './EditTransactionModal';
+import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
 
 interface TransactionTableProps {
     transactions: Transaction[];
@@ -161,9 +162,9 @@ export const TransactionTable: React.FC<TransactionTableProps> = React.memo(({ t
                 </div>
 
                 {/* Filters */}
-                <div className="flex flex-col md:flex-row gap-3">
+                <div className="flex flex-col md:flex-row gap-3 items-center">
                     {/* Search */}
-                    <div className="relative flex-1">
+                    <div className="relative flex-1 w-full">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" size={18} />
                         <input
                             type="text"
@@ -174,35 +175,43 @@ export const TransactionTable: React.FC<TransactionTableProps> = React.memo(({ t
                         />
                     </div>
 
-                    {/* Type Filter */}
-                    <select
-                        value={typeFilter}
-                        onChange={(e) => setTypeFilter(e.target.value)}
-                        className="px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-sm focus:ring-2 focus:ring-amber-200 outline-none shadow-sm cursor-pointer hover:border-amber-300"
-                    >
-                        <option value="ALL">ทุกประเภท</option>
-                        <option value="INCOME">รายรับ (Income)</option>
-                        <option value="EXPENSE">รายจ่าย (Expense)</option>
-                        <option value="TRANSFER">โอนเงิน (Transfer)</option>
-                    </select>
+                    {/* Type Filter - AnimatedSelect */}
+                    <div className="w-full md:w-48">
+                        <AnimatedSelect
+                            value={typeFilter}
+                            onChange={setTypeFilter}
+                            options={[
+                                { value: 'ALL', label: 'ทุกประเภท' },
+                                { value: 'INCOME', label: '🟢 รายรับ (Income)' },
+                                { value: 'EXPENSE', label: '🔴 รายจ่าย (Expense)' },
+                                { value: 'TRANSFER', label: '🔵 โอนเงิน (Transfer)' }
+                            ]}
+                            icon={Filter}
+                            placeholder="ทุกประเภท"
+                        />
+                    </div>
 
-                    {/* Category Filter */}
-                    <select
-                        value={categoryFilter}
-                        onChange={(e) => setCategoryFilter(e.target.value)}
-                        className="px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-sm focus:ring-2 focus:ring-amber-200 outline-none shadow-sm cursor-pointer hover:border-amber-300"
-                    >
-                        <option value="ALL">ทุกหมวดหมู่</option>
-                        <option value="Sales:Summary">📊 สรุปรายวัน</option>
-                        {categories.filter(c => c && c.startsWith('Sales:') && c !== 'Sales:Summary').map(cat => (
-                            <option key={cat} value={cat}>
-                                🛍️ {cat?.replace('Sales:', '')}
-                            </option>
-                        ))}
-                        {categories.filter(c => c && !c.startsWith('Sales:')).map(cat => (
-                            <option key={cat} value={cat}>{cat}</option>
-                        ))}
-                    </select>
+                    {/* Category Filter - AnimatedSelect */}
+                    <div className="w-full md:w-56">
+                        <AnimatedSelect
+                            value={categoryFilter}
+                            onChange={setCategoryFilter}
+                            options={[
+                                { value: 'ALL', label: 'ทุกหมวดหมู่' },
+                                { value: 'Sales:Summary', label: '📊 สรุปรายวัน' },
+                                ...categories.filter(c => c && c.startsWith('Sales:') && c !== 'Sales:Summary').map(cat => ({
+                                    value: cat,
+                                    label: `🛍️ ${cat.replace('Sales:', '')}`
+                                })),
+                                ...categories.filter(c => c && !c.startsWith('Sales:')).map(cat => ({
+                                    value: cat,
+                                    label: cat
+                                }))
+                            ]}
+                            icon={Tag}
+                            placeholder="ทุกหมวดหมู่"
+                        />
+                    </div>
                 </div>
             </div>
 

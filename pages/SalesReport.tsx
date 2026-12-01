@@ -52,7 +52,7 @@ import { MarketComparisonTable, EnhancedComparisonView, EnhancedMarketDetailView
 import { DateRange } from '@/src/lib/dashboard/dashboardUtils';
 import { calculateEnhancedMarketData, generateMarketPDFReport } from '@/src/lib/dashboard/marketAnalysisUtils'; // Import new utils
 import { DetailedSalesReportModal } from '@/src/components/Reports/DetailedSalesReportModal';
-import { runOracle, OraclePattern, runComboAnalysis, runCannibalismCheck } from '@/src/lib/oracle/oracleEngine';
+import { runOracle, OraclePattern, MarketTitan, runComboAnalysis, runCannibalismCheck, runMarketTitans } from '@/src/lib/oracle/oracleEngine';
 import { OracleInsightCard } from '@/src/components/SalesReport/OracleInsightCard';
 import { FileDown } from 'lucide-react'; // Ensure FileDown is imported
 import { 
@@ -245,9 +245,10 @@ export const SalesReport: React.FC = () => {
 
     // Oracle Core State
     const [oraclePatterns, setOraclePatterns] = useState<OraclePattern[]>([]);
+    const [marketTitans, setMarketTitans] = useState<MarketTitan[]>([]);
     const [isOracleLoading, setIsOracleLoading] = useState(false);
 
-    // Run Oracle on Top Products (Effect)
+    // Run Oracle on Top Products & Market Titans (Effect)
     useEffect(() => {
         if (productSales.length === 0 || products.length === 0) return;
 
@@ -288,15 +289,17 @@ export const SalesReport: React.FC = () => {
                     }
                 }
 
-                // 3. Run Combo & Cannibalism Analysis (New Features)
+                // 3. Run Combo & Cannibalism & Market Titans Analysis (10D Upgraded)
                 const comboPatterns = await runComboAnalysis(relevantSales);
                 const cannibalPatterns = await runCannibalismCheck(relevantSales);
+                const titans = await runMarketTitans(productSales); // Always pass all sales for global market titans comparison
 
                 allPatterns.push(...comboPatterns);
                 allPatterns.push(...cannibalPatterns);
 
-                // 4. Set Results (Sort by Lift Impact)
+                // 4. Set Results
                 setOraclePatterns(allPatterns.sort((a, b) => Math.abs(b.metrics.lift) - Math.abs(a.metrics.lift)));
+                setMarketTitans(titans);
             } catch (error) {
                 console.error("Oracle Analysis Failed:", error);
             } finally {
@@ -864,16 +867,16 @@ export const SalesReport: React.FC = () => {
                                 <div className="relative z-10">
                                     <h2 className="text-2xl font-bold flex items-center gap-3 mb-2">
                                         <Sparkles className="text-yellow-300" />
-                                        The Oracle Core
+                                        The Oracle Core (10-Dimensional AI)
                                     </h2>
                                     <p className="text-indigo-100 max-w-2xl">
-                                        ระบบวิเคราะห์รูปแบบการขายอัจฉริยะ 7 มิติ (Chrono, Weather, Market, etc.)
-                                        ช่วยค้นหา "The Perfect Storm" และ "Silent Killer" ที่ซ่อนอยู่ในข้อมูลของคุณ
+                                        ระบบวิเคราะห์รูปแบบการขายอัจฉริยะ 10 มิติ (Chrono, Atmosphere, Momentum, Velocity, Gap, Basket Traffic, Holiday Context, Time-to-Market Span, Stock Saturation, Price Elasticity)
+                                        ช่วยค้นหา "The Market Titans", "The Perfect Storm" และ "Silent Killer" ที่ซ่อนอยู่ในข้อมูลของคุณ
                                     </p>
                                 </div>
                             </div>
 
-                            <OracleInsightCard patterns={oraclePatterns} isLoading={isOracleLoading} />
+                            <OracleInsightCard patterns={oraclePatterns} marketTitans={marketTitans} isLoading={isOracleLoading} />
                         </div>
                     )}
 

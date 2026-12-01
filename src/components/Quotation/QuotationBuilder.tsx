@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useStore } from '../../store';
-import { QuotationItem } from '../../../types';
+import { QuotationItem, Product, Variant } from '../../../types';
 import {
     X, Save, Plus, Trash2, FileText,
     User, Eye, Download, Loader2, Search,
@@ -97,7 +97,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
         }]);
     };
 
-    const addProductItem = (product: any, variant?: any) => {
+    const addProductItem = (product: Product, variant?: Variant) => {
         const price = variant?.price || product.variants?.[0]?.price || 0;
         const name = variant ? `${product.name} (${variant.name})` : product.name;
         setItems(prev => [...prev, {
@@ -120,7 +120,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
         return matchesSearch && matchesCategory;
     });
 
-    const updateItem = (idx: number, field: keyof QuotationItem, value: any) => {
+    const updateItem = (idx: number, field: keyof QuotationItem, value: QuotationItem[keyof QuotationItem]) => {
         setItems(prev => prev.map((item, i) => {
             if (i !== idx) return item;
             const updated = { ...item, [field]: value };
@@ -328,7 +328,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                                 <div className="font-medium text-gray-800">{product.name}</div>
                                                 {product.variants && product.variants.length > 0 ? (
                                                     <div className="flex flex-wrap gap-1 mt-1">
-                                                        {product.variants.map((v: any) => (
+                                                        {product.variants.map((v: Variant) => (
                                                             <button
                                                                 key={v.id}
                                                                 onClick={() => addProductItem(product, v)}

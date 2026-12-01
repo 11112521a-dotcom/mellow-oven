@@ -16,7 +16,11 @@ const DAYS_MAP: Record<number, string> = {
 const SORTED_DAYS = [1, 2, 3, 4, 5, 6, 0]; // Mon -> Sun order for Thailand
 
 export const MarketScheduler: React.FC = () => {
-    const { markets, marketSchedules, addMarketSchedule, updateMarketSchedule, removeMarketSchedule } = useStore();
+    const markets = useStore(s => s.markets);
+    const marketSchedules = useStore(s => s.marketSchedules);
+    const addMarketSchedule = useStore(s => s.addMarketSchedule);
+    const updateMarketSchedule = useStore(s => s.updateMarketSchedule);
+    const removeMarketSchedule = useStore(s => s.removeMarketSchedule);
     const [isAdding, setIsAdding] = useState(false);
     const [selectedMarketId, setSelectedMarketId] = useState('');
     const [selectedDay, setSelectedDay] = useState(1); // Default Monday

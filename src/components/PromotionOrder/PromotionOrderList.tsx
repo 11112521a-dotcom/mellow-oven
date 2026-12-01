@@ -13,6 +13,7 @@ import {
     Check, X, Truck, Clock, AlertCircle, Trash2, Eye
 } from 'lucide-react';
 import { PromotionOrder, PromotionOrderStatus } from '../../../types';
+import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
 
 const statusConfig: Record<PromotionOrderStatus, { label: string; color: string; icon: React.ReactNode }> = {
     pending: { label: 'รอยืนยัน', color: 'bg-yellow-100 text-yellow-800', icon: <Clock className="w-4 h-4" /> },
@@ -92,30 +93,35 @@ export const PromotionOrderList: React.FC = () => {
             </div>
 
             {/* Filters */}
-            <div className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1 max-w-md">
+            <div className="flex flex-col sm:flex-row gap-3 items-center">
+                <div className="relative flex-1 max-w-md w-full">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                     <input
                         type="text"
                         placeholder="ค้นหาออเดอร์หรือชื่อลูกค้า..."
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                        className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-transparent text-sm"
                     />
                 </div>
 
-                <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as any)}
-                    className="px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500"
-                >
-                    <option value="all">ทุกสถานะ</option>
-                    <option value="pending">รอยืนยัน</option>
-                    <option value="confirmed">ยืนยันแล้ว</option>
-                    <option value="preparing">กำลังเตรียม</option>
-                    <option value="delivered">ส่งแล้ว</option>
-                    <option value="cancelled">ยกเลิก</option>
-                </select>
+                {/* Status Filter - AnimatedSelect */}
+                <div className="w-full sm:w-52">
+                    <AnimatedSelect
+                        value={statusFilter}
+                        onChange={(val) => setStatusFilter(val as any)}
+                        options={[
+                            { value: 'all', label: 'ทุกสถานะ' },
+                            { value: 'pending', label: '⏳ รอยืนยัน' },
+                            { value: 'confirmed', label: '✅ ยืนยันแล้ว' },
+                            { value: 'preparing', label: '📦 กำลังเตรียม' },
+                            { value: 'delivered', label: '🚚 ส่งแล้ว' },
+                            { value: 'cancelled', label: '❌ ยกเลิก' }
+                        ]}
+                        icon={Filter}
+                        placeholder="ทุกสถานะ"
+                    />
+                </div>
             </div>
 
             {/* Orders List */}

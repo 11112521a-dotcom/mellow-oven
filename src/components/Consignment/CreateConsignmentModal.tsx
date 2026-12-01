@@ -1,19 +1,37 @@
 import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Store, Tag, Plus, Minus, Trash2, Search } from 'lucide-react';
+import { X, Store, Tag, Plus, Minus, Trash2, Search, ArrowLeft } from 'lucide-react';
 import { useStore } from '../../store';
-import { ConsignmentOrderStatus } from '../../../types';
+import { Product, ConsignmentOrder, ConsignmentOrderItem, ConsignmentOrderStatus } from '@/types';
+import { PendingCarryOverItem } from './ConsignmentList';
+
+export interface CreateConsignmentItem {
+    id: string;
+    productId: string;
+    variantId: string | null;
+    productName: string;
+    variantName: string | null;
+    quantitySent: number;
+    unitPrice: number;
+    unitCost: number;
+    sortOrder: number;
+    carryOverQty?: number;
+    isCarryOver?: boolean;
+    addedQty?: number;
+}
 
 interface CreateConsignmentModalProps {
     onClose: () => void;
     initialShopId?: string;
-    initialCarryOverItems?: any[];
+    initialCarryOverItems?: PendingCarryOverItem[];
+    isModal?: boolean;
 }
 
 export const CreateConsignmentModal: React.FC<CreateConsignmentModalProps> = ({ 
     onClose, 
     initialShopId, 
-    initialCarryOverItems 
+    initialCarryOverItems,
+    isModal = true
 }) => {
     const { products, externalShops, markets, createConsignmentOrder } = useStore();
 
@@ -38,7 +56,7 @@ export const CreateConsignmentModal: React.FC<CreateConsignmentModalProps> = ({
     const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().split('T')[0]);
     const [notes, setNotes] = useState(initialCarryOverItems && initialCarryOverItems.length > 0 ? 'เปิดบิลขายต่อจากสต็อกค้างสาขา' : '');
     
-    const [items, setItems] = useState<any[]>([]);
+    const [items, setItems] = useState<CreateConsignmentItem[]>([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedProductId, setSelectedProductId] = useState('');
     const [selectedVariantId, setSelectedVariantId] = useState('');
@@ -59,17 +77,15 @@ export const CreateConsignmentModal: React.FC<CreateConsignmentModalProps> = ({
             }
         }
         if (initialCarryOverItems && initialCarryOverItems.length > 0) {
-            const preloadedItems = initialCarryOverItems.map(item => ({
+            const preloadedItems: CreateConsignmentItem[] = initialCarryOverItems.map((item) => ({
                 id: Math.random().toString(),
-                productId: item.productId,
-                variantId: item.variantId || null,
-                productName: item.productName,
-                variantName: item.variantName || null,
-                carryOverQty: item.qty || 0,
-                addedQty: 0,
-                quantitySent: item.qty || 0,
-                unitPrice: item.unitPrice,
-                unitCost: item.unitCost,
+                productId: item.id,
+                variantId: null,
+                productName: item.name,
+                variantName: null,
+                quantitySent: item.amount || 0,
+                unitPrice: item.price,
+                unitCost: 0,
                 isCarryOver: true,
                 sortOrder: 0
             }));
@@ -147,7 +163,7 @@ export const CreateConsignmentModal: React.FC<CreateConsignmentModalProps> = ({
 
         // Auto-load favorite items if they exist
         if (shop.favoriteItems && shop.favoriteItems.length > 0) {
-            const newItems: any[] = [];
+            const newItems: CreateConsignmentItem[] = [];
             shop.favoriteItems.forEach(fav => {
                 const product = products.find(p => p.id === fav.productId);
                 if (!product) return;
@@ -212,7 +228,22 @@ export const CreateConsignmentModal: React.FC<CreateConsignmentModalProps> = ({
                 totalProfit: 0,
                 notes,
                 status: 'pending' as ConsignmentOrderStatus
-            }, items);
+            }, items.map(item => ({
+                productId: item.productId,
+                variantId: item.variantId,
+                productName: item.productName,
+                variantName: item.variantName,
+                quantitySent: item.quantitySent,
+                quantitySold: 0,
+                quantityWaste: 0,
+                quantityReturned: 0,
+                quantityGiveaway: 0,
+                quantityCarryOver: item.carryOverQty,
+                unitPrice: item.unitPrice,
+                unitCost: item.unitCost,
+                lineTotal: 0,
+                sortOrder: item.sortOrder,
+            })));
             
             onClose();
         } catch (error) {
@@ -239,37 +270,35 @@ export const CreateConsignmentModal: React.FC<CreateConsignmentModalProps> = ({
         }, { totalQty: 0, totalCost: 0, totalRevenue: 0, totalProfit: 0 });
     }, [items]);
 
-    return (
-        <AnimatePresence>
-            <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4">
-                <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="absolute inset-0 bg-stone-900/60 backdrop-blur-sm"
-                    onClick={onClose}
-                />
-                
-                <motion.div
-                    initial={{ opacity: 0, y: 50, scale: 0.95 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 50, scale: 0.95 }}
-                    transition={{ type: "spring", damping: 25, stiffness: 350 }}
-                    className="relative w-full max-w-4xl h-[90vh] md:h-auto max-h-[92dvh] md:max-h-[85vh] bg-white rounded-t-3xl md:rounded-3xl shadow-2xl overflow-hidden flex flex-col z-10"
-                >
-                    {/* Header */}
-                    <div className="bg-emerald-600 p-6 flex justify-between items-center text-white shrink-0">
-                        <div>
-                            <h2 className="text-2xl font-bold flex items-center gap-2">
-                                <Store className="w-6 h-6" />
-                                เปิดบิลส่งสินค้าฝากขาย / สาขา
-                            </h2>
-                            <p className="text-emerald-100 mt-1 text-xs sm:text-sm font-semibold">บันทึกการส่งสินค้าไปจำหน่ายที่หน้าร้านสาขา/ร้านค้าภายนอก</p>
-                        </div>
-                        <button onClick={onClose} className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center hover:bg-emerald-700 rounded-xl transition-colors">
-                            <X className="w-6 h-6" />
+    const modalContent = (
+        <div className={isModal ? "relative w-full max-w-4xl h-[90vh] md:h-auto max-h-[92dvh] md:max-h-[85vh] bg-white rounded-t-3xl md:rounded-3xl shadow-2xl overflow-hidden flex flex-col z-10" : "w-full bg-white rounded-3xl border border-stone-200 shadow-sm overflow-hidden flex flex-col"}>
+            {/* Header */}
+            <div className="bg-emerald-600 p-5 sm:p-6 flex justify-between items-center text-white shrink-0">
+                <div className="flex items-center gap-3">
+                    {!isModal && (
+                        <button 
+                            type="button"
+                            onClick={onClose}
+                            className="p-2 hover:bg-emerald-700 rounded-xl transition-colors text-white mr-1 cursor-pointer"
+                            title="ย้อนกลับ"
+                        >
+                            <ArrowLeft className="w-5 h-5" />
                         </button>
+                    )}
+                    <div>
+                        <h2 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+                            <Store className="w-6 h-6" />
+                            เปิดบิลส่งสินค้าฝากขาย / สาขา
+                        </h2>
+                        <p className="text-emerald-100 mt-0.5 text-xs sm:text-sm font-semibold">บันทึกการส่งสินค้าไปจำหน่ายที่หน้าร้านสาขา/ร้านค้าภายนอก</p>
                     </div>
+                </div>
+                {isModal && (
+                    <button onClick={onClose} className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center hover:bg-emerald-700 rounded-xl transition-colors cursor-pointer">
+                        <X className="w-6 h-6" />
+                    </button>
+                )}
+            </div>
 
                     {/* Content */}
                     <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -722,18 +751,44 @@ export const CreateConsignmentModal: React.FC<CreateConsignmentModalProps> = ({
                     <div className="p-5 border-t border-stone-200 bg-stone-50 flex justify-end gap-3 shrink-0">
                         <button
                             onClick={onClose}
-                            className="px-6 py-2.5 rounded-xl text-stone-600 font-bold hover:bg-stone-200 transition-colors min-h-[44px] text-base md:text-sm flex items-center justify-center"
+                            className="px-6 py-2.5 rounded-xl text-stone-600 font-bold hover:bg-stone-200 transition-colors min-h-[44px] text-base md:text-sm flex items-center justify-center cursor-pointer"
                         >
                             ยกเลิก
                         </button>
                         <button
                             onClick={handleSubmit}
                             disabled={isSubmitting || items.length === 0 || !selectedShopId}
-                            className="px-8 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 min-h-[44px] text-base md:text-sm"
+                            className="px-8 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 min-h-[44px] text-base md:text-sm cursor-pointer"
                         >
                             {isSubmitting ? 'กำลังบันทึก...' : 'บันทึกเปิดบิล'}
                         </button>
                     </div>
+        </div>
+    );
+
+    if (!isModal) {
+        return modalContent;
+    }
+
+    return (
+        <AnimatePresence>
+            <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4">
+                <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="absolute inset-0 bg-stone-900/60 backdrop-blur-sm"
+                    onClick={onClose}
+                />
+                
+                <motion.div
+                    initial={{ opacity: 0, y: 50, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 50, scale: 0.95 }}
+                    transition={{ type: "spring", damping: 25, stiffness: 350 }}
+                    className="relative w-full max-w-4xl z-10"
+                >
+                    {modalContent}
                 </motion.div>
             </div>
         </AnimatePresence>

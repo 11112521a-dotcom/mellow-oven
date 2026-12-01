@@ -17,6 +17,8 @@ export * from './weatherAPI';
 export * from './thaiCalendar';
 export * from './marketProfile';
 export * from './autoSeasonality';
+export * from './smartSalesImputer';
+export * from './reactiveReconciler';
 export { calculateSmartForecast, calculateBatchSmartForecasts } from './smartForecaster';
 export { calculateEcosystemForecast } from './aiEcosystem';
 export type { SmartForecastInput, SmartForecastOutput, SmartForecastSummary } from './smartForecaster';

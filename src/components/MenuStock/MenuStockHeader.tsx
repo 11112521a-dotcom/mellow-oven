@@ -1,6 +1,7 @@
 import React from 'react';
 import { Package, RefreshCw, Calendar, Store } from 'lucide-react';
 import { Market } from '@/types';
+import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
 
 interface Props {
     date: string;
@@ -39,53 +40,58 @@ export const MenuStockHeader: React.FC<Props> = ({ date, onDateChange, onRefresh
                 </div>
 
                 <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2 bg-black/20 backdrop-blur-md rounded-lg p-1 pl-3 border border-white/10">
-                        <Calendar size={16} className="text-cafe-200" />
+                    <div className="flex items-center gap-2 bg-black/30 backdrop-blur-md rounded-xl px-3 py-2 border border-white/15 shadow-inner">
+                        <Calendar size={16} className="text-amber-300" />
                         <input
                             type="date"
                             value={date}
                             onChange={(e) => onDateChange(e.target.value)}
-                            className="bg-transparent border-none text-white font-medium focus:ring-0 text-sm py-1"
+                            className="bg-transparent border-none text-white font-semibold focus:ring-0 text-sm outline-none cursor-pointer"
                         />
                     </div>
-                    {/* Market Selector */}
-                    <div className="flex items-center gap-2 bg-black/20 backdrop-blur-md rounded-lg p-1 pl-3 border border-white/10 hidden md:flex">
-                        <Store size={16} className="text-cafe-200" />
-                        <select
+
+                    {/* Desktop Market Selector - AnimatedSelect */}
+                    <div className="w-56 hidden md:block">
+                        <AnimatedSelect
                             value={selectedMarketId}
-                            onChange={(e) => onMarketChange(e.target.value)}
-                            className="bg-transparent border-none text-white font-medium focus:ring-0 text-sm py-1 cursor-pointer w-full"
-                        >
-                            <option value="" className="text-gray-900">-- เลือกตลาด/สาขา --</option>
-                            {markets.map(m => (
-                                <option key={m.id} value={m.id} className="text-gray-900">{m.name}</option>
-                            ))}
-                        </select>
+                            onChange={onMarketChange}
+                            options={[
+                                { value: '', label: '-- เลือกตลาด/สาขา --' },
+                                ...(markets.filter(m => m.isActive !== false).length > 0
+                                    ? markets.filter(m => m.isActive !== false)
+                                    : markets).map(m => ({ value: m.id, label: m.name }))
+                            ]}
+                            icon={Store}
+                            placeholder="-- เลือกตลาด/สาขา --"
+                        />
                     </div>
 
                     <button
                         onClick={onRefresh}
-                        className="p-2 bg-white/10 hover:bg-white/20 rounded-lg transition-colors border border-white/10"
+                        type="button"
+                        className="p-2.5 bg-white/15 hover:bg-white/25 active:scale-95 rounded-xl transition-all border border-white/20 shadow-sm"
                         title="รีเฟรชข้อมูล"
+                        aria-label="รีเฟรชข้อมูลสต็อก"
                     >
-                        <RefreshCw size={20} />
+                        <RefreshCw size={18} className="text-white" />
                     </button>
                 </div>
             </div>
 
-            {/* Mobile Market Selector */}
-            <div className="md:hidden mb-6 flex items-center gap-2 bg-black/20 backdrop-blur-md rounded-lg p-2 pl-3 border border-white/10">
-                <Store size={16} className="text-cafe-200" />
-                <select
+            {/* Mobile Market Selector - AnimatedSelect */}
+            <div className="md:hidden mb-6">
+                <AnimatedSelect
                     value={selectedMarketId}
-                    onChange={(e) => onMarketChange(e.target.value)}
-                    className="bg-transparent border-none text-white font-medium focus:ring-0 text-sm py-1 cursor-pointer w-full"
-                >
-                    <option value="" className="text-gray-900">-- เลือกตลาด/สาขา --</option>
-                    {markets.map(m => (
-                        <option key={m.id} value={m.id} className="text-gray-900">{m.name}</option>
-                    ))}
-                </select>
+                    onChange={onMarketChange}
+                    options={[
+                        { value: '', label: '-- เลือกตลาด/สาขา --' },
+                        ...(markets.filter(m => m.isActive !== false).length > 0
+                            ? markets.filter(m => m.isActive !== false)
+                            : markets).map(m => ({ value: m.id, label: m.name }))
+                    ]}
+                    icon={Store}
+                    placeholder="-- เลือกตลาด/สาขา --"
+                />
             </div>
 
             {/* Stats Grid */}

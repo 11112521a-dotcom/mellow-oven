@@ -33,17 +33,21 @@ export function AnimatedSelect({
 
     // Close on click outside
     useEffect(() => {
-        function handleClickOutside(event: MouseEvent) {
+        function handleClickOutside(event: MouseEvent | TouchEvent) {
             if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
                 setIsOpen(false);
             }
         }
         document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
+        document.addEventListener('touchstart', handleClickOutside);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('touchstart', handleClickOutside);
+        };
     }, []);
 
     return (
-        <div className={cn("relative z-20", className)} ref={containerRef}>
+        <div className={cn("relative z-20", isOpen && "z-50", className)} ref={containerRef}>
             {/* Trigger Button */}
             <motion.button
                 type="button"

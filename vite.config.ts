@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
           theme_color: '#4a3b32',
           background_color: '#ffffff',
           display: 'standalone',
+          orientation: 'any',
           icons: [
             {
               src: 'pwa-192x192.png',

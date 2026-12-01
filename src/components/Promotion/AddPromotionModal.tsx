@@ -2,12 +2,14 @@ import React, { useState, useMemo } from 'react';
 import { X, Tag, ChevronDown } from 'lucide-react';
 import { useStore } from '@/src/store';
 import { formatCurrency } from '@/src/lib/utils';
+import { Promotion } from '@/types';
 import { NumberInput } from '@/src/components/ui/NumberInput';
 
 interface AddPromotionModalProps {
     isOpen: boolean;
     onClose: () => void;
-    editingPromotion?: any; // Optional prop for editing mode
+    onAdd?: (promotion: Omit<Promotion, 'id'>) => void;
+    editingPromotion?: Promotion;
 }
 
 export const AddPromotionModal: React.FC<AddPromotionModalProps> = ({ isOpen, onClose, editingPromotion }) => {

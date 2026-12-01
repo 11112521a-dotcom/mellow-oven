@@ -196,8 +196,18 @@ export const InventoryCard: React.FC<InventoryCardProps> = ({
 };
 
 // Helper Component for consistent inputs
-const InputRow = ({ icon, color, value, onChange, onConfirm, placeholder, disabled = false }: any) => {
-    const borderColors: any = {
+interface InputRowProps {
+    icon: React.ReactNode;
+    color: 'blue' | 'violet' | 'red' | 'orange' | 'pink';
+    value: string;
+    onChange: (val: string) => void;
+    onConfirm: () => void;
+    placeholder: string;
+    disabled?: boolean;
+}
+
+const InputRow = ({ icon, color, value, onChange, onConfirm, placeholder, disabled = false }: InputRowProps) => {
+    const borderColors: Record<'blue' | 'violet' | 'red' | 'orange' | 'pink', string> = {
         blue: 'focus-within:border-blue-400 focus-within:ring-blue-100',
         violet: 'focus-within:border-violet-400 focus-within:ring-violet-100',
         red: 'focus-within:border-red-400 focus-within:ring-red-100',
@@ -205,7 +215,7 @@ const InputRow = ({ icon, color, value, onChange, onConfirm, placeholder, disabl
         pink: 'focus-within:border-pink-400 focus-within:ring-pink-100'
     };
 
-    const btnColors: any = {
+    const btnColors: Record<'blue' | 'violet' | 'red' | 'orange' | 'pink', string> = {
         blue: 'bg-blue-500 hover:bg-blue-600',
         violet: 'bg-violet-500 hover:bg-violet-600',
         red: 'bg-red-500 hover:bg-red-600',

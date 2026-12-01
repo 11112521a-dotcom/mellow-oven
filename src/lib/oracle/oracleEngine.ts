@@ -9,10 +9,10 @@
 import { ProductSaleLog } from '@/types';
 
 // Re-export types for consumers (no change to import paths)
-export type { OraclePattern } from './oracle.worker';
+export type { OraclePattern, MarketTitan } from './oracle.worker';
 
 type PendingRequest = {
-    resolve: (patterns: import('./oracle.worker').OraclePattern[]) => void;
+    resolve: (result: any) => void;
     reject: (err: Error) => void;
 };
 
@@ -26,12 +26,14 @@ function getWorker(): Worker {
         _worker = new Worker(new URL('./oracle.worker.ts', import.meta.url), { type: 'module' });
 
         _worker.onmessage = (event: MessageEvent) => {
-            const { type, requestId, patterns, message } = event.data;
+            const { type, requestId, patterns, titans, message } = event.data;
             const pending = _pending.get(requestId);
             if (!pending) return;
             _pending.delete(requestId);
             if (type === 'ERROR') {
                 pending.reject(new Error(message));
+            } else if (type === 'MARKET_TITANS_RESULT') {
+                pending.resolve(titans ?? []);
             } else {
                 pending.resolve(patterns ?? []);
             }
@@ -48,22 +50,22 @@ function getWorker(): Worker {
     return _worker;
 }
 
-function sendToWorker<T extends import('./oracle.worker').OraclePattern[]>(
+function sendToWorker<T>(
     type: string,
     payload: object
 ): Promise<T> {
     return new Promise((resolve, reject) => {
         const requestId = `${type}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-        _pending.set(requestId, { resolve: resolve as (p: import('./oracle.worker').OraclePattern[]) => void, reject });
+        _pending.set(requestId, { resolve, reject });
         getWorker().postMessage({ requestId, type, payload });
 
-        // Safety timeout (10s) — prevents hanging promises
+        // Safety timeout (15s) — prevents hanging promises
         setTimeout(() => {
             if (_pending.has(requestId)) {
                 _pending.delete(requestId);
                 reject(new Error(`[Oracle] Request ${requestId} timed out`));
             }
-        }, 10_000);
+        }, 15_000);
     });
 }
 
@@ -99,6 +101,15 @@ export async function runCannibalismCheck(
     allSales: ProductSaleLog[]
 ): Promise<import('./oracle.worker').OraclePattern[]> {
     return sendToWorker('RUN_CANNIBALISM', { allSales });
+}
+
+/**
+ * Run Market Titans Analysis — extracts The Golden Formula and Silent Killer per Market.
+ */
+export async function runMarketTitans(
+    allSales: ProductSaleLog[]
+): Promise<import('./oracle.worker').MarketTitan[]> {
+    return sendToWorker('RUN_MARKET_TITANS', { allSales });
 }
 
 /**
