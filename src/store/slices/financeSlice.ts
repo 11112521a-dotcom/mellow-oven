@@ -1,15 +1,24 @@
 import { StateCreator } from 'zustand';
 import { AppState, FinanceSlice } from '../types';
 import { supabase } from '../../lib/supabase';
-import { Alert, JarType, Transaction, UnallocatedProfit } from '../../../types';
+import {
+    Alert,
+    AllocationBatch,
+    Jar,
+    JarType,
+    ProfitDeductionRef,
+    Transaction,
+    UnallocatedProfit
+} from '../../../types';
+import { calculateAllocationDistribution } from '../../lib/finance/allocationMath';
 
 export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = (set, get) => ({
     jars: [
-        { id: 'Working', name: 'เติมทุนหมุน', balance: 0, allocationPercent: 0.2, description: 'เงินทุนหมุนเวียน' },
-        { id: 'CapEx', name: 'อุปกรณ์', balance: 0, allocationPercent: 0.45, description: 'ลงทุน/ซ่อมแซมอุปกรณ์' },
-        { id: 'Opex', name: 'น้ำไฟแก๊ส', balance: 0, allocationPercent: 0.1, description: 'ค่าน้ำ ไฟ แก๊ส' },
-        { id: 'Emergency', name: 'ฉุกเฉิน', balance: 0, allocationPercent: 0.05, description: 'สำรองฉุกเฉิน' },
-        { id: 'Owner', name: 'เจ้าของ', balance: 0, allocationPercent: 0.2, description: 'กำไรเจ้าของ' },
+        { id: 'Working', name: 'เติมทุนหมุน', balance: 0, allocationPercent: 20, description: 'เงินทุนหมุนเวียน', color: 'sky', icon: 'Coins', sortOrder: 0, isActive: true },
+        { id: 'CapEx', name: 'อุปกรณ์', balance: 0, allocationPercent: 45, description: 'ลงทุน/ซ่อมแซมอุปกรณ์', color: 'violet', icon: 'Boxes', sortOrder: 1, isActive: true },
+        { id: 'Opex', name: 'น้ำไฟแก๊ส', balance: 0, allocationPercent: 10, description: 'ค่าน้ำ ไฟ แก๊ส', color: 'amber', icon: 'Briefcase', sortOrder: 2, isActive: true },
+        { id: 'Emergency', name: 'ฉุกเฉิน', balance: 0, allocationPercent: 5, description: 'สำรองฉุกเฉิน', color: 'rose', icon: 'Shield', sortOrder: 3, isActive: true },
+        { id: 'Owner', name: 'เจ้าของ', balance: 0, allocationPercent: 20, description: 'กำไรเจ้าของ', color: 'emerald', icon: 'Wallet', sortOrder: 4, isActive: true },
     ],
     transactions: [],
     unallocatedProfits: [],
@@ -18,6 +27,7 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
     jarHistory: [],
     jarCustomizations: [],
     allocationProfiles: [],
+    allocationBatches: [],
     defaultProfileId: 'default',
 
     selectedWalletId: null,
@@ -28,9 +38,10 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
 
     recalculateJarBalances: () => {
         const { transactions, selectedWalletId, jars } = get();
-        const calculatedBalances: Record<string, number> = {
-            'Working': 0, 'CapEx': 0, 'Opex': 0, 'Emergency': 0, 'Owner': 0
-        };
+        const calculatedBalances: Record<string, number> = {};
+        jars.forEach((jar) => {
+            calculatedBalances[jar.id] = 0;
+        });
 
         transactions.forEach(tx => {
             // Filter by selected wallet (null = main store, UUID = external shop)
@@ -53,6 +64,272 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
                 balance: calculatedBalances[jar.id] || 0
             }))
         });
+    },
+
+    addJar: async (input) => {
+        const { jars } = get();
+        const trimmedName = input.name.trim();
+        if (!trimmedName) {
+            throw new Error('กรุณาระบุชื่อกระเป๋าเงิน');
+        }
+
+        const id = `jar_${crypto.randomUUID().slice(0, 8)}`;
+        const maxSortOrder = jars.reduce((max, j, idx) => Math.max(max, j.sortOrder ?? idx), -1);
+        const sortOrder = maxSortOrder + 1;
+        const now = new Date().toISOString();
+
+        const newJar: Jar = {
+            id,
+            name: trimmedName,
+            description: input.description?.trim() || '',
+            color: input.color || 'amber',
+            icon: input.icon || 'PiggyBank',
+            allocationPercent: input.allocationPercent ?? 0,
+            sortOrder,
+            isActive: true,
+            balance: 0,
+        };
+
+        const { error } = await supabase.from('finance_jars').insert({
+            id: newJar.id,
+            name: newJar.name,
+            description: newJar.description,
+            color: newJar.color,
+            icon: newJar.icon,
+            allocation_percent: newJar.allocationPercent,
+            sort_order: newJar.sortOrder,
+            is_active: true,
+            created_at: now,
+            updated_at: now,
+        });
+
+        if (error) {
+            console.error('Error adding jar:', error);
+            throw new Error(error.message || 'ไม่สามารถสร้างกระเป๋าเงินได้');
+        }
+
+        set((state) => ({
+            jars: [...state.jars, newJar].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+        }));
+        get().recalculateJarBalances();
+        return newJar;
+    },
+
+    updateJar: async (id, updates) => {
+        const { jars } = get();
+        const existing = jars.find((j) => j.id === id);
+        if (!existing) {
+            throw new Error(`ไม่พบกระเป๋าเงินรหัส ${id}`);
+        }
+
+        const dbUpdates: Record<string, unknown> = {
+            updated_at: new Date().toISOString(),
+        };
+        const cleanUpdates: Partial<Jar> = { ...updates };
+
+        if (updates.name !== undefined) {
+            const trimmed = updates.name.trim();
+            if (!trimmed) throw new Error('กรุณาระบุชื่อกระเป๋าเงิน');
+            dbUpdates.name = trimmed;
+            cleanUpdates.name = trimmed;
+        }
+        if (updates.description !== undefined) {
+            const trimmedDesc = updates.description.trim();
+            dbUpdates.description = trimmedDesc;
+            cleanUpdates.description = trimmedDesc;
+        }
+        if (updates.color !== undefined) dbUpdates.color = updates.color;
+        if (updates.icon !== undefined) dbUpdates.icon = updates.icon;
+        if (updates.allocationPercent !== undefined) dbUpdates.allocation_percent = updates.allocationPercent;
+        if (updates.sortOrder !== undefined) dbUpdates.sort_order = updates.sortOrder;
+
+        const { error } = await supabase.from('finance_jars').update(dbUpdates).eq('id', id);
+        if (error) {
+            console.error('Error updating jar:', error);
+            throw new Error(error.message || 'ไม่สามารถอัปเดตกระเป๋าเงินได้');
+        }
+
+        set((state) => ({
+            jars: state.jars
+                .map((j) => (j.id === id ? { ...j, ...cleanUpdates } : j))
+                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+        }));
+    },
+
+    deleteJar: async (id, transferToJarId) => {
+        const { jars, selectedWalletId } = get();
+        const activeJars = jars.filter((j) => j.isActive !== false);
+
+        if (activeJars.length <= 1) {
+            throw new Error('ไม่สามารถลบกระเป๋าใบสุดท้ายได้ ต้องมีกระเป๋าเงินอย่างน้อย 1 กระเป๋า');
+        }
+
+        const targetJar = activeJars.find((j) => j.id === id);
+        if (!targetJar) {
+            throw new Error('ไม่พบกระเป๋าเงินที่ต้องการลบ');
+        }
+
+        if (targetJar.balance > 0) {
+            if (!transferToJarId || transferToJarId === id) {
+                throw new Error('กระเป๋าเงินมียอดคงเหลือ กรุณาเลือกกระเป๋าปลายทางเพื่อโอนยอดก่อนลบ');
+            }
+            const destJar = activeJars.find((j) => j.id === transferToJarId);
+            if (!destJar) {
+                throw new Error('ไม่พบกระเป๋าปลายทางสำหรับโอนยอดคงเหลือ');
+            }
+
+            const transferTx: Transaction = {
+                id: crypto.randomUUID(),
+                date: new Date().toISOString(),
+                amount: targetJar.balance,
+                type: 'TRANSFER',
+                fromJar: id,
+                toJar: transferToJarId,
+                description: `โอนยอดคงเหลือก่อนลบกระเป๋า ${targetJar.name} → ${destJar.name}`,
+                category: 'TRANSFER',
+                walletId: selectedWalletId || null,
+            };
+
+            const { error: txError } = await supabase.from('transactions').insert({
+                id: transferTx.id,
+                date: transferTx.date,
+                amount: transferTx.amount,
+                type: transferTx.type,
+                from_jar: transferTx.fromJar,
+                to_jar: transferTx.toJar,
+                description: transferTx.description,
+                category: transferTx.category,
+                wallet_id: transferTx.walletId,
+            });
+
+            if (txError) {
+                console.error('Error transferring balance before deleting jar:', txError);
+                throw new Error(txError.message || 'ไม่สามารถโอนยอดคงเหลือออกจากกระเป๋าได้');
+            }
+
+            set((state) => ({
+                transactions: [transferTx, ...state.transactions],
+            }));
+        }
+
+        const { error: delError } = await supabase
+            .from('finance_jars')
+            .update({ is_active: false, updated_at: new Date().toISOString() })
+            .eq('id', id);
+
+        if (delError) {
+            console.error('Error deleting jar:', delError);
+            throw new Error(delError.message || 'ไม่สามารถลบกระเป๋าเงินได้');
+        }
+
+        set((state) => ({
+            jars: state.jars.filter((j) => j.id !== id),
+        }));
+        get().recalculateJarBalances();
+    },
+
+    undoAllocationBatch: async (batchId) => {
+        const batch = get().allocationBatches.find((b) => b.id === batchId);
+        if (!batch) {
+            throw new Error('ไม่พบรายการจัดสรรที่ต้องการย้อนกลับ');
+        }
+        if (batch.isReverted) {
+            return;
+        }
+
+        // 1. Delete transactions created by this batch
+        if (batch.transactionIds.length > 0) {
+            const { error: txDelError } = await supabase
+                .from('transactions')
+                .delete()
+                .in('id', batch.transactionIds);
+            if (txDelError) {
+                console.error('Error deleting batch transactions:', txDelError);
+                throw new Error(txDelError.message || 'ไม่สามารถลบรายการธุรกรรมของรอบจัดสรรนี้ได้');
+            }
+        }
+
+        // 2. Restore deducted unallocated profits
+        const restoredProfitMap = new Map<string, number>();
+        if (batch.profitDeductions && batch.profitDeductions.length > 0) {
+            const profitIds = batch.profitDeductions.map((d) => d.id);
+            const { data: currentRows } = await supabase
+                .from('unallocated_profits')
+                .select('id, amount')
+                .in('id', profitIds);
+
+            const currentById = new Map<string, number>(
+                (currentRows || []).map((r: { id: string; amount: number }) => [r.id, Number(r.amount) || 0])
+            );
+
+            for (const ref of batch.profitDeductions) {
+                const localProfit = get().unallocatedProfits.find((p) => p.id === ref.id);
+                const baseAmount = currentById.has(ref.id)
+                    ? currentById.get(ref.id)!
+                    : (localProfit?.amount ?? 0);
+                restoredProfitMap.set(ref.id, baseAmount + ref.deductedAmount);
+            }
+
+            const restoreResults = await Promise.all(
+                Array.from(restoredProfitMap.entries()).map(([id, amount]) =>
+                    supabase.from('unallocated_profits').update({ amount }).eq('id', id)
+                )
+            );
+            const restoreError = restoreResults.find((r) => r.error)?.error;
+            if (restoreError) {
+                console.error('Error restoring unallocated profits:', restoreError);
+                throw new Error(restoreError.message || 'ไม่สามารถคืนยอดกำไรรอจัดสรรได้');
+            }
+        }
+
+        // 3. Subtract debtDeducted from debtConfig.accumulatedAmount
+        let nextDebtAccumulated = get().debtConfig.accumulatedAmount;
+        if (batch.debtDeducted > 0) {
+            nextDebtAccumulated = Math.max(0, nextDebtAccumulated - batch.debtDeducted);
+            const { data: debtRow } = await supabase.from('debt_config').select('id').single();
+            if (debtRow?.id) {
+                const { error: debtError } = await supabase
+                    .from('debt_config')
+                    .update({
+                        accumulated_amount: nextDebtAccumulated,
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', debtRow.id);
+                if (debtError) {
+                    console.error('Error reverting debt accumulated amount:', debtError);
+                    throw new Error(debtError.message || 'ไม่สามารถปรับลดยอดสะสมกองทุนหนี้ได้');
+                }
+            }
+        }
+
+        // 4. Mark batch as reverted in allocation_batches
+        const revertedAt = new Date().toISOString();
+        const { error: batchError } = await supabase
+            .from('allocation_batches')
+            .update({ is_reverted: true, reverted_at: revertedAt })
+            .eq('id', batchId);
+        if (batchError) {
+            console.error('Error marking allocation batch as reverted:', batchError);
+            throw new Error(batchError.message || 'ไม่สามารถอัปเดตสถานะการย้อนกลับได้');
+        }
+
+        // 5. Sync local state and recalculate jar balances
+        const txIdSet = new Set(batch.transactionIds);
+        set((state) => ({
+            transactions: state.transactions.filter((tx) => !txIdSet.has(tx.id)),
+            unallocatedProfits: restoredProfitMap.size > 0
+                ? state.unallocatedProfits.map((p) =>
+                    restoredProfitMap.has(p.id) ? { ...p, amount: restoredProfitMap.get(p.id)! } : p
+                )
+                : state.unallocatedProfits,
+            debtConfig: batch.debtDeducted > 0
+                ? { ...state.debtConfig, accumulatedAmount: nextDebtAccumulated }
+                : state.debtConfig,
+            allocationBatches: state.allocationBatches.map((b) =>
+                b.id === batchId ? { ...b, isReverted: true, revertedAt } : b
+            ),
+        }));
+        get().recalculateJarBalances();
     },
 
     // Debt-First Allocation Config (v2.0)
@@ -277,11 +554,12 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         const dbProfile = {
             id: profile.id,
             name: profile.name,
-            alloc_working: profile.allocations.Working,
-            alloc_capex: profile.allocations.CapEx,
-            alloc_opex: profile.allocations.Opex,
-            alloc_emergency: profile.allocations.Emergency,
-            alloc_owner: profile.allocations.Owner,
+            allocations: profile.allocations,
+            alloc_working: profile.allocations.Working ?? 0,
+            alloc_capex: profile.allocations.CapEx ?? 0,
+            alloc_opex: profile.allocations.Opex ?? 0,
+            alloc_emergency: profile.allocations.Emergency ?? 0,
+            alloc_owner: profile.allocations.Owner ?? 0,
             updated_at: new Date().toISOString()
         };
         await supabase.from('allocation_profiles').upsert(dbProfile);
@@ -339,14 +617,8 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         const { jars, jarHistory } = get();
         const today = new Date().toISOString().split('T')[0];
         if (!jarHistory.find(h => h.date === today)) {
-            const balances: Record<JarType, number> = {
-                Working: 0,
-                CapEx: 0,
-                Opex: 0,
-                Emergency: 0,
-                Owner: 0
-            };
-            jars.forEach(j => balances[j.id] = j.balance);
+            const balances: Record<JarType, number> = {};
+            jars.forEach(j => { balances[j.id] = j.balance; });
             set(state => ({ jarHistory: [...state.jarHistory, { date: today, balances }] }));
         }
     },
@@ -361,7 +633,8 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
     autoAllocate: (totalAmount) => {
         const { jars, updateJarBalance, addTransaction } = get();
         jars.forEach(jar => {
-            const amount = totalAmount * jar.allocationPercent;
+            const ratio = jar.allocationPercent > 1 ? jar.allocationPercent / 100 : jar.allocationPercent;
+            const amount = totalAmount * ratio;
             updateJarBalance(jar.id, amount);
             addTransaction({
                 id: crypto.randomUUID(),
@@ -380,8 +653,8 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         return 85;
     },
 
-    executeAllocation: async (amount, allocations, fromProfit = false, specificProfits, manualDebtAmount) => {
-        const { debtConfig } = get();
+    executeAllocation: async (amount, allocations, fromProfit = false, specificProfits, manualDebtAmount, profileName) => {
+        const { debtConfig, jars, selectedWalletId: currentWalletId } = get();
 
         // Calculate debt deduction
         let debtDeduction = 0;
@@ -399,29 +672,20 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
             workingAmount = amount - debtDeduction;
         }
 
-        // Helper: Round down to nearest 5
-        const roundToFive = (n: number) => Math.floor(n / 5) * 5;
+        // Calculate distribution dynamically using pure math module
+        const { jarAmounts: rawAmounts, remainderJarId } = calculateAllocationDistribution(
+            workingAmount,
+            allocations,
+            jars
+        );
 
-        // Calculate raw amounts first (using workingAmount after debt deduction)
-        const rawAmounts: Record<JarType, number> = {} as Record<JarType, number>;
-        let totalRounded = 0;
-
-        // Round all jars EXCEPT Owner
-        Object.entries(allocations).forEach(([jarId, percentage]) => {
-            const rawAmount = (workingAmount * percentage) / 100;
-            if (jarId !== 'Owner') {
-                const rounded = roundToFive(rawAmount);
-                rawAmounts[jarId as JarType] = rounded;
-                totalRounded += rounded;
-            }
-        });
-
-        // Owner gets the remainder (to keep total exact)
-        const ownerRemainder = workingAmount - totalRounded;
-        rawAmounts['Owner'] = ownerRemainder;
+        const debtTargetJarId: JarType = jars.some(j => j.id === 'Owner' && j.isActive !== false)
+            ? 'Owner'
+            : (remainderJarId || jars[0]?.id || 'Owner');
 
         // Step 1: Prepare unallocated profits updates if fromProfit is true
         const profitsToUpsert: UnallocatedProfit[] = [];
+        const profitDeductions: ProfitDeductionRef[] = [];
         let updatedUnallocatedProfits = get().unallocatedProfits;
 
         if (fromProfit) {
@@ -430,9 +694,13 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
                 for (const sp of specificProfits) {
                     const p = updatedUnallocatedProfits.find(x => x.id === sp.id);
                     if (p) {
-                        const newAmt = Math.max(0, p.amount - sp.amount);
+                        const actualDeduct = Math.min(p.amount, sp.amount);
+                        const newAmt = Math.max(0, p.amount - actualDeduct);
                         updatedMap.set(sp.id, newAmt);
                         profitsToUpsert.push({ ...p, amount: newAmt });
+                        if (actualDeduct > 0) {
+                            profitDeductions.push({ id: p.id, deductedAmount: actualDeduct });
+                        }
                     }
                 }
                 updatedUnallocatedProfits = updatedUnallocatedProfits.map(p => {
@@ -442,11 +710,10 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
                     return p;
                 });
             } else {
-                const targetWalletId = get().selectedWalletId;
-                const filteredProfits = updatedUnallocatedProfits.filter(p => 
-                    targetWalletId ? p.walletId === targetWalletId : (!p.walletId || p.walletId === 'main')
+                const filteredProfits = updatedUnallocatedProfits.filter(p =>
+                    currentWalletId ? p.walletId === currentWalletId : (!p.walletId || p.walletId === 'main')
                 );
-                
+
                 const sortedProfits = [...filteredProfits].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
                 let remaining = amount;
                 const updatedMap = new Map<string, number>();
@@ -457,6 +724,9 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
                     const newAmt = Math.max(0, profit.amount - deduct);
                     updatedMap.set(profit.id, newAmt);
                     profitsToUpsert.push({ ...profit, amount: newAmt });
+                    if (deduct > 0) {
+                        profitDeductions.push({ id: profit.id, deductedAmount: deduct });
+                    }
                     remaining -= deduct;
                 }
                 updatedUnallocatedProfits = updatedUnallocatedProfits.map(p => {
@@ -472,8 +742,6 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         const transactionsToInsert: Transaction[] = [];
         const timestamp = new Date().toISOString();
 
-        const currentWalletId = get().selectedWalletId;
-
         if (debtDeduction > 0) {
             transactionsToInsert.push({
                 id: crypto.randomUUID(),
@@ -482,7 +750,7 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
                 type: 'INCOME',
                 category: 'Debt Repayment',
                 description: `หักเข้ากองทุนหนี้ (Priority Deduction)`,
-                toJar: 'Owner',
+                toJar: debtTargetJarId,
                 walletId: currentWalletId || null
             });
         }
@@ -518,10 +786,28 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
             wallet_id: t.walletId || null
         }));
 
+        // Step 2.5: Prepare allocation batch record for history & undo
+        const newBatch: AllocationBatch = {
+            id: crypto.randomUUID(),
+            createdAt: timestamp,
+            walletId: currentWalletId || null,
+            source: fromProfit ? 'profit' : 'manual',
+            totalAmount: amount,
+            debtDeducted: debtDeduction,
+            allocations: { ...allocations },
+            jarAmounts: { ...rawAmounts },
+            transactionIds: transactionsToInsert.map(t => t.id),
+            profitDeductions,
+            profileName: profileName ?? null,
+            note: null,
+            isReverted: false,
+            revertedAt: null
+        };
+
         // Step 3: Prepare local state updates
         const updatedJars = get().jars.map(jar => {
             let added = 0;
-            if (jar.id === 'Owner' && debtDeduction > 0) {
+            if (jar.id === debtTargetJarId && debtDeduction > 0) {
                 added += debtDeduction;
             }
             const allocatedAmt = rawAmounts[jar.id] || 0;
@@ -547,7 +833,8 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
                 date: p.date,
                 amount: p.amount,
                 source: p.source,
-                created_at: p.createdAt
+                created_at: p.createdAt,
+                wallet_id: p.walletId || null
             }));
             dbPromises.push(Promise.resolve(supabase.from('unallocated_profits').upsert(dbUpserts)));
         }
@@ -565,6 +852,23 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
             })()));
         }
 
+        dbPromises.push(Promise.resolve(supabase.from('allocation_batches').insert({
+            id: newBatch.id,
+            created_at: newBatch.createdAt,
+            wallet_id: newBatch.walletId,
+            source: newBatch.source,
+            total_amount: newBatch.totalAmount,
+            debt_deducted: newBatch.debtDeducted,
+            allocations: newBatch.allocations,
+            jar_amounts: newBatch.jarAmounts,
+            transaction_ids: newBatch.transactionIds,
+            profit_deductions: newBatch.profitDeductions,
+            profile_name: newBatch.profileName,
+            note: newBatch.note,
+            is_reverted: false,
+            reverted_at: null
+        })));
+
         const results = await Promise.all(dbPromises);
         for (const res of results as any[]) {
             if (res?.error) {
@@ -578,7 +882,8 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
             jars: updatedJars,
             transactions: [...transactionsToInsert, ...state.transactions],
             unallocatedProfits: updatedUnallocatedProfits,
-            debtConfig: updatedDebtConfig
+            debtConfig: updatedDebtConfig,
+            allocationBatches: [newBatch, ...state.allocationBatches]
         }));
     }
 });

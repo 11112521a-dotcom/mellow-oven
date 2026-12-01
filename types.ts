@@ -1,5 +1,5 @@
 // Financial Types
-export type JarType = 'Working' | 'CapEx' | 'Opex' | 'Emergency' | 'Owner';
+export type JarType = string;
 
 export interface Jar {
   id: JarType;
@@ -7,6 +7,32 @@ export interface Jar {
   balance: number;
   allocationPercent: number;
   description: string;
+  color?: string;
+  icon?: string;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface ProfitDeductionRef {
+  id: string;
+  deductedAmount: number;
+}
+
+export interface AllocationBatch {
+  id: string;
+  createdAt: string;
+  walletId?: string | null;
+  source: 'profit' | 'manual';
+  totalAmount: number;
+  debtDeducted: number;
+  allocations: Record<string, number>;
+  jarAmounts: Record<string, number>;
+  transactionIds: string[];
+  profitDeductions: ProfitDeductionRef[];
+  profileName?: string | null;
+  note?: string | null;
+  isReverted: boolean;
+  revertedAt?: string | null;
 }
 
 export interface Goal {

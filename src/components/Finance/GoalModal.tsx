@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Modal } from '../ui/Modal';
 import { Goal, JarType } from '@/types';
 import { useStore } from '@/src/store';
+import { getJarDisplayName } from '@/src/lib/finance/jarRegistry';
 import { Target, Trash2, Calendar } from 'lucide-react';
 import { NumberInput } from '@/src/components/ui/NumberInput';
 
@@ -95,8 +96,8 @@ export const GoalModal: React.FC<GoalModalProps> = ({ isOpen, onClose, jarId, ed
                     {/* Jar Display */}
                     <div className="bg-cafe-50 p-3 rounded-lg">
                         <p className="text-xs text-cafe-500 mb-1">กระเป๋า</p>
-                        <p className="font-bold text-cafe-800">{jar?.name}</p>
-                        <p className="text-sm text-cafe-600">ยอดปัจจุบัน: ฿{jar?.balance.toLocaleString()}</p>
+                        <p className="font-bold text-cafe-800">{jar ? getJarDisplayName(jar) : jarId}</p>
+                        <p className="text-sm tabular-nums text-cafe-600">ยอดปัจจุบัน: ฿{(jar?.balance ?? 0).toLocaleString()}</p>
                     </div>
 
                     {/* Progress (Edit mode only) */}

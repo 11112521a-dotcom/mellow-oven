@@ -56,28 +56,16 @@ const Financials: React.FC = () => {
         .filter(t => t.type === 'EXPENSE')
         .reduce((acc, t) => acc + t.amount, 0), [todayTransactions]);
 
-    const handleAllocate = useCallback(async (amount: number, allocations: Record<JarType, number>, fromProfit: boolean = false, specificProfits?: { id: string, amount: number }[], manualDebtAmount?: number) => {
-        // Calculate debt config locally to display the alert info accurately
-        const { debtConfig } = useStore.getState();
-
-        let debtDeduction = 0;
-        let workingAmount = amount;
-
-        if (manualDebtAmount !== undefined) {
-            debtDeduction = manualDebtAmount;
-            workingAmount = Math.max(0, amount - debtDeduction);
-        } else if (debtConfig.isEnabled && amount > 0) {
-            if (amount >= debtConfig.safetyThreshold) {
-                debtDeduction = debtConfig.fixedAmount;
-            } else {
-                debtDeduction = amount * debtConfig.safetyRatio;
-            }
-            workingAmount = amount - debtDeduction;
-        }
-
-        // Call the optimized batch database action in Zustand store
+    const handleAllocate = useCallback(async (
+        amount: number,
+        allocations: Record<JarType, number>,
+        fromProfit: boolean = false,
+        specificProfits?: { id: string, amount: number }[],
+        manualDebtAmount?: number,
+        profileName?: string
+    ) => {
         try {
-            await executeAllocation(amount, allocations, fromProfit, specificProfits, manualDebtAmount);
+            await executeAllocation(amount, allocations, fromProfit, specificProfits, manualDebtAmount, profileName);
         } catch (error) {
             console.error('Failed to allocate funds:', error);
             throw error;
@@ -131,7 +119,7 @@ const Financials: React.FC = () => {
                         <Wallet size={18} />
                         <span className="font-bold tracking-wide text-sm">ยอดเงินรวม</span>
                     </div>
-                    <h1 className="text-4xl md:text-5xl font-black text-stone-800 tracking-tight">
+                    <h1 className="text-4xl md:text-5xl font-black tabular-nums text-stone-800 tracking-tight">
                         ฿{totalBalance.toLocaleString()}
                     </h1>
                 </div>
@@ -146,7 +134,7 @@ const Financials: React.FC = () => {
                                 </div>
                                 <span className="text-xs font-bold text-stone-500">รายรับวันนี้</span>
                             </div>
-                            <p className="font-black text-lg text-emerald-600">+฿{incomeToday.toLocaleString()}</p>
+                            <p className="font-black text-lg tabular-nums text-emerald-600">+฿{incomeToday.toLocaleString()}</p>
                         </div>
                     </div>
                     <div className="bg-white p-4 rounded-[1.5rem] border border-stone-100 shadow-sm flex-1 flex flex-col justify-center">
@@ -157,7 +145,7 @@ const Financials: React.FC = () => {
                                 </div>
                                 <span className="text-xs font-bold text-stone-500">รายจ่ายวันนี้</span>
                             </div>
-                            <p className="font-black text-lg text-rose-600">-฿{expenseToday.toLocaleString()}</p>
+                            <p className="font-black text-lg tabular-nums text-rose-600">-฿{expenseToday.toLocaleString()}</p>
                         </div>
                     </div>
                 </div>

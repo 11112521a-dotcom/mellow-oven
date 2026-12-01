@@ -28,6 +28,7 @@ import { MarketDetailView, ComparisonView, MarketComparisonTable, EnhancedCompar
 import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
 import { AnimatedButton } from '@/src/components/ui/AnimatedButton';
 import { calculateDetailedMarketData, DateRange } from '@/src/lib/dashboard/dashboardUtils';
+import { getJarColorToken, getJarDisplayName } from '@/src/lib/finance/jarRegistry';
 
 interface DashboardProps { onNavigate?: (page: string) => void; }
 
@@ -290,18 +291,21 @@ const JarCard: React.FC<{
   name: string;
   balance: number;
   totalBalance: number;
-  color: string;
-}> = ({ name, balance, totalBalance, color }) => {
+  colorHex: string;
+}> = ({ name, balance, totalBalance, colorHex }) => {
   const percentage = totalBalance > 0 ? (balance / totalBalance) * 100 : 0;
 
   return (
     <div className="bg-white rounded-xl p-4 text-center border border-amber-100 hover:shadow-md transition-all group">
-      <p className="text-xs text-stone-500 mb-1">{name}</p>
-      <p className="text-lg font-bold text-stone-800">{formatCurrency(balance)}</p>
+      <p className="text-xs text-stone-500 mb-1 truncate">{name}</p>
+      <p className="text-lg font-bold tabular-nums text-stone-800">{formatCurrency(balance)}</p>
       <div className="mt-2 h-1.5 bg-stone-100 rounded-full overflow-hidden">
-        <div className={`h-full ${color} transition-all`} style={{ width: `${percentage}%` }} />
+        <div
+          className="h-full transition-all rounded-full"
+          style={{ width: `${percentage}%`, backgroundColor: colorHex }}
+        />
       </div>
-      <p className="text-xs text-stone-400 mt-1">{percentage.toFixed(0)}%</p>
+      <p className="text-xs tabular-nums text-stone-400 mt-1">{percentage.toFixed(0)}%</p>
     </div>
   );
 };
@@ -538,8 +542,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
     return alerts.slice(0, MAX_INSIGHTS);
   }, [productionStats, metrics, unallocatedTotal, lowStockItems, specialOrders, todayStr]);
 
-  // Jar colors
-  const jarColors = ['bg-emerald-400', 'bg-sky-400', 'bg-violet-400', 'bg-amber-400', 'bg-rose-400'];
+  const activeJars = useMemo(() => jars.filter((j) => j.isActive !== false), [jars]);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 pb-20 md:pb-12">
@@ -936,14 +939,14 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               icon={<Wallet className="text-amber-600" size={20} />}
               action={{ label: 'จัดการโถ', onClick: () => onNavigate?.('jars') }}
             />
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {jars.map((jar, idx) => (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              {activeJars.map((jar) => (
                 <JarCard
                   key={jar.id}
-                  name={jar.name}
+                  name={getJarDisplayName(jar)}
                   balance={jar.balance}
                   totalBalance={totalBalance}
-                  color={jarColors[idx % jarColors.length]}
+                  colorHex={getJarColorToken(jar.color || jar.id).hex}
                 />
               ))}
             </div>
@@ -1025,7 +1028,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
           <GoalModal
             isOpen={isGoalModalOpen}
             onClose={() => { setIsGoalModalOpen(false); setEditingGoal(null); }}
-            jarId={editingGoal?.jarId || 'SAVINGS'}
+            jarId={editingGoal?.jarId || activeJars[0]?.id || 'Working'}
             editGoal={editingGoal}
           />
         </div>

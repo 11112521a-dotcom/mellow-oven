@@ -8,6 +8,7 @@ import {
     ShoppingBag, Package, Zap, Home, Users, Megaphone, Wrench 
 } from 'lucide-react';
 import { formatCurrency } from '@/src/lib/utils';
+import { getJarColorToken, getJarDisplayName } from '@/src/lib/finance/jarRegistry';
 import { NumberInput } from '@/src/components/ui/NumberInput';
 
 interface TransactionModalProps {
@@ -37,10 +38,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
         markets: state.markets
     })));
 
+    const activeJars = jars.filter(j => j.isActive !== false);
+    const resolveJarId = (preferred?: string, excludeId?: string): JarType => {
+        if (preferred && preferred !== excludeId && activeJars.some(j => j.id === preferred)) {
+            return preferred;
+        }
+        const fallback = activeJars.find(j => j.id !== excludeId) ?? activeJars[0];
+        return fallback?.id ?? preferred ?? '';
+    };
+
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
-    const [fromJar, setFromJar] = useState<JarType>('Working');
-    const [toJar, setToJar] = useState<JarType>('Working');
+    const [fromJar, setFromJar] = useState<JarType>(() => resolveJarId('Working'));
+    const [toJar, setToJar] = useState<JarType>(() => resolveJarId('Working'));
     const [marketId, setMarketId] = useState<string>('general');
     const [category, setCategory] = useState('General');
 
@@ -51,17 +61,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
             setCategory('General');
             setMarketId('general');
 
-            // Set defaults based on mode
+            // Set defaults based on mode safely against dynamic activeJars
             if (mode === 'INCOME') {
-                setToJar(defaultJar || 'Working');
+                setToJar(resolveJarId(defaultJar || 'Working'));
             } else if (mode === 'EXPENSE') {
-                setFromJar(defaultJar || 'Opex');
+                setFromJar(resolveJarId(defaultJar || 'Opex'));
             } else if (mode === 'TRANSFER') {
-                setFromJar(defaultJar || 'Working');
-                setToJar(defaultJar === 'Working' ? 'CapEx' : 'Working');
+                const startFrom = resolveJarId(defaultJar || 'Working');
+                setFromJar(startFrom);
+                setToJar(resolveJarId(startFrom === 'Working' ? 'CapEx' : 'Working', startFrom));
             }
         }
-    }, [isOpen, mode, defaultJar]);
+    }, [isOpen, mode, defaultJar, jars]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -216,17 +227,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                                     เข้ากระเป๋า
                                 </label>
                                 <div className="grid grid-cols-2 gap-3">
-                                    {jars.map(jar => (
-                                        <button
-                                            key={jar.id}
-                                            type="button"
-                                            onClick={() => setToJar(jar.id as JarType)}
-                                            className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1 ${toJar === jar.id ? styles.activeCard : 'border-stone-200 bg-white hover:border-stone-300'}`}
-                                        >
-                                            <span className={`text-sm font-bold ${toJar === jar.id ? styles.text : 'text-stone-700'}`}>{jar.name}</span>
-                                            <span className="text-xs text-stone-500 font-medium">{formatCurrency(jar.balance)}</span>
-                                        </button>
-                                    ))}
+                                    {activeJars.map(jar => {
+                                        const colorToken = getJarColorToken(jar.color || jar.id);
+                                        return (
+                                            <button
+                                                key={jar.id}
+                                                type="button"
+                                                onClick={() => setToJar(jar.id)}
+                                                className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1 ${toJar === jar.id ? styles.activeCard : 'border-stone-200 bg-white hover:border-stone-300'}`}
+                                            >
+                                                <span className={`text-sm font-bold flex items-center gap-1.5 ${toJar === jar.id ? styles.text : 'text-stone-700'}`}>
+                                                    <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: colorToken.hex }} />
+                                                    <span className="truncate">{getJarDisplayName(jar)}</span>
+                                                </span>
+                                                <span className="text-xs text-stone-500 font-medium tabular-nums">{formatCurrency(jar.balance)}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         </>
@@ -241,17 +258,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                                     จ่ายจากกระเป๋า
                                 </label>
                                 <div className="grid grid-cols-2 gap-3">
-                                    {jars.map(jar => (
-                                        <button
-                                            key={jar.id}
-                                            type="button"
-                                            onClick={() => setFromJar(jar.id as JarType)}
-                                            className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1 ${fromJar === jar.id ? styles.activeCard : 'border-stone-200 bg-white hover:border-stone-300'}`}
-                                        >
-                                            <span className={`text-sm font-bold ${fromJar === jar.id ? styles.text : 'text-stone-700'}`}>{jar.name}</span>
-                                            <span className="text-xs text-stone-500 font-medium">{formatCurrency(jar.balance)}</span>
-                                        </button>
-                                    ))}
+                                    {activeJars.map(jar => {
+                                        const colorToken = getJarColorToken(jar.color || jar.id);
+                                        return (
+                                            <button
+                                                key={jar.id}
+                                                type="button"
+                                                onClick={() => setFromJar(jar.id)}
+                                                className={`p-3 rounded-xl border text-left transition-all flex flex-col gap-1 ${fromJar === jar.id ? styles.activeCard : 'border-stone-200 bg-white hover:border-stone-300'}`}
+                                            >
+                                                <span className={`text-sm font-bold flex items-center gap-1.5 ${fromJar === jar.id ? styles.text : 'text-stone-700'}`}>
+                                                    <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: colorToken.hex }} />
+                                                    <span className="truncate">{getJarDisplayName(jar)}</span>
+                                                </span>
+                                                <span className="text-xs text-stone-500 font-medium tabular-nums">{formatCurrency(jar.balance)}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
 
@@ -284,17 +307,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                             <div>
                                 <label className="text-xs font-bold text-stone-500 mb-2 block uppercase tracking-wider">โอนจาก</label>
                                 <div className="grid grid-cols-2 gap-2">
-                                    {jars.map(jar => (
-                                        <button
-                                            key={jar.id}
-                                            type="button"
-                                            disabled={jar.id === toJar}
-                                            onClick={() => setFromJar(jar.id as JarType)}
-                                            className={`p-2.5 rounded-xl border text-left transition-all flex items-center justify-between ${fromJar === jar.id ? 'border-sky-400 bg-white shadow-sm ring-1 ring-sky-400' : 'border-stone-200 bg-white hover:border-stone-300'} ${jar.id === toJar ? 'opacity-50 cursor-not-allowed bg-stone-50' : ''}`}
-                                        >
-                                            <span className={`text-sm font-bold ${fromJar === jar.id ? styles.text : 'text-stone-700'}`}>{jar.name}</span>
-                                        </button>
-                                    ))}
+                                    {activeJars.map(jar => {
+                                        const colorToken = getJarColorToken(jar.color || jar.id);
+                                        return (
+                                            <button
+                                                key={jar.id}
+                                                type="button"
+                                                disabled={jar.id === toJar}
+                                                onClick={() => setFromJar(jar.id)}
+                                                className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-1.5 ${fromJar === jar.id ? 'border-sky-400 bg-white shadow-sm ring-1 ring-sky-400' : 'border-stone-200 bg-white hover:border-stone-300'} ${jar.id === toJar ? 'opacity-50 cursor-not-allowed bg-stone-50' : ''}`}
+                                            >
+                                                <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: colorToken.hex }} />
+                                                <span className={`text-sm font-bold truncate ${fromJar === jar.id ? styles.text : 'text-stone-700'}`}>{getJarDisplayName(jar)}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
 
@@ -308,17 +335,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                             <div>
                                 <label className="text-xs font-bold text-sky-600 mb-2 block uppercase tracking-wider">โอนเข้า</label>
                                 <div className="grid grid-cols-2 gap-2">
-                                    {jars.map(jar => (
-                                        <button
-                                            key={jar.id}
-                                            type="button"
-                                            disabled={jar.id === fromJar}
-                                            onClick={() => setToJar(jar.id as JarType)}
-                                            className={`p-2.5 rounded-xl border text-left transition-all flex items-center justify-between ${toJar === jar.id ? 'border-sky-400 bg-white shadow-sm ring-1 ring-sky-400' : 'border-stone-200 bg-white hover:border-stone-300'} ${jar.id === fromJar ? 'opacity-50 cursor-not-allowed bg-stone-50' : ''}`}
-                                        >
-                                            <span className={`text-sm font-bold ${toJar === jar.id ? styles.text : 'text-stone-700'}`}>{jar.name}</span>
-                                        </button>
-                                    ))}
+                                    {activeJars.map(jar => {
+                                        const colorToken = getJarColorToken(jar.color || jar.id);
+                                        return (
+                                            <button
+                                                key={jar.id}
+                                                type="button"
+                                                disabled={jar.id === fromJar}
+                                                onClick={() => setToJar(jar.id)}
+                                                className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-1.5 ${toJar === jar.id ? 'border-sky-400 bg-white shadow-sm ring-1 ring-sky-400' : 'border-stone-200 bg-white hover:border-stone-300'} ${jar.id === fromJar ? 'opacity-50 cursor-not-allowed bg-stone-50' : ''}`}
+                                            >
+                                                <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: colorToken.hex }} />
+                                                <span className={`text-sm font-bold truncate ${toJar === jar.id ? styles.text : 'text-stone-700'}`}>{getJarDisplayName(jar)}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         </div>

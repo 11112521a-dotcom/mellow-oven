@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Modal } from '../ui/Modal';
 import { Transaction, JarType } from '@/types';
 import { useStore } from '@/src/store';
+import { getJarDisplayName } from '@/src/lib/finance/jarRegistry';
 import { DollarSign, FileText, Calendar } from 'lucide-react';
 import { NumberInput } from '@/src/components/ui/NumberInput';
 
@@ -13,11 +14,25 @@ interface EditTransactionModalProps {
 
 export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({ isOpen, onClose, transaction }) => {
     const { updateTransaction, jars } = useStore();
+    const fallbackJarId = jars[0]?.id ?? '';
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
     const [type, setType] = useState<'INCOME' | 'EXPENSE' | 'TRANSFER'>('INCOME');
-    const [toJar, setToJar] = useState<JarType>('Working');
-    const [fromJar, setFromJar] = useState<JarType>('Working');
+    const [toJar, setToJar] = useState<JarType>(fallbackJarId);
+    const [fromJar, setFromJar] = useState<JarType>(fallbackJarId);
+
+    const jarOptions = useMemo(() => {
+        const list = jars.map((jar) => ({ id: jar.id, label: getJarDisplayName(jar) }));
+        const existingIds = new Set(list.map((item) => item.id));
+        if (transaction?.toJar && !existingIds.has(transaction.toJar)) {
+            list.push({ id: transaction.toJar, label: `${transaction.toJar} (เดิม)` });
+            existingIds.add(transaction.toJar);
+        }
+        if (transaction?.fromJar && !existingIds.has(transaction.fromJar)) {
+            list.push({ id: transaction.fromJar, label: `${transaction.fromJar} (เดิม)` });
+        }
+        return list;
+    }, [jars, transaction]);
 
     // Initialize form with transaction data
     useEffect(() => {
@@ -25,10 +40,10 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({ isOp
             setAmount(transaction.amount.toString());
             setDescription(transaction.description);
             setType(transaction.type);
-            if (transaction.toJar) setToJar(transaction.toJar);
-            if (transaction.fromJar) setFromJar(transaction.fromJar);
+            setToJar(transaction.toJar || fallbackJarId);
+            setFromJar(transaction.fromJar || fallbackJarId);
         }
-    }, [transaction]);
+    }, [transaction, fallbackJarId]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -43,9 +58,12 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({ isOp
             type,
         };
 
-        if (type === 'INCOME' || type === 'EXPENSE') {
+        if (type === 'INCOME') {
             updates.toJar = toJar;
             updates.fromJar = undefined;
+        } else if (type === 'EXPENSE') {
+            updates.fromJar = fromJar;
+            updates.toJar = undefined;
         } else if (type === 'TRANSFER') {
             updates.fromJar = fromJar;
             updates.toJar = toJar;
@@ -124,11 +142,11 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({ isOp
                             </label>
                             <select
                                 value={fromJar}
-                                onChange={(e) => setFromJar(e.target.value as JarType)}
+                                onChange={(e) => setFromJar(e.target.value)}
                                 className="w-full px-4 py-2 border border-cafe-200 rounded-lg focus:ring-2 focus:ring-cafe-500 outline-none"
                             >
-                                {jars.map(jar => (
-                                    <option key={jar.id} value={jar.id}>{jar.name}</option>
+                                {jarOptions.map(jar => (
+                                    <option key={jar.id} value={jar.id}>{jar.label}</option>
                                 ))}
                             </select>
                         </div>
@@ -138,11 +156,11 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({ isOp
                             </label>
                             <select
                                 value={toJar}
-                                onChange={(e) => setToJar(e.target.value as JarType)}
+                                onChange={(e) => setToJar(e.target.value)}
                                 className="w-full px-4 py-2 border border-cafe-200 rounded-lg focus:ring-2 focus:ring-cafe-500 outline-none"
                             >
-                                {jars.map(jar => (
-                                    <option key={jar.id} value={jar.id}>{jar.name}</option>
+                                {jarOptions.map(jar => (
+                                    <option key={jar.id} value={jar.id}>{jar.label}</option>
                                 ))}
                             </select>
                         </div>
@@ -153,12 +171,16 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({ isOp
                             {type === 'INCOME' ? 'เข้ากระเป๋า' : 'ออกจากกระเป๋า'}
                         </label>
                         <select
-                            value={toJar}
-                            onChange={(e) => setToJar(e.target.value as JarType)}
+                            value={type === 'INCOME' ? toJar : fromJar}
+                            onChange={(e) =>
+                                type === 'INCOME'
+                                    ? setToJar(e.target.value)
+                                    : setFromJar(e.target.value)
+                            }
                             className="w-full px-4 py-2 border border-cafe-200 rounded-lg focus:ring-2 focus:ring-cafe-500 outline-none"
                         >
-                            {jars.map(jar => (
-                                <option key={jar.id} value={jar.id}>{jar.name}</option>
+                            {jarOptions.map(jar => (
+                                <option key={jar.id} value={jar.id}>{jar.label}</option>
                             ))}
                         </select>
                     </div>

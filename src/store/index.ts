@@ -18,7 +18,8 @@ import { createConsignmentSlice } from './slices/consignmentSlice';
 import { supabase, fetchAllRows } from '../lib/supabase';
 import {
     mapTransaction, mapIngredient, mapProductSaleLog,
-    mapDailyInventory, mapProductionForecast, mapProduct
+    mapDailyInventory, mapProductionForecast, mapProduct,
+    mapFinanceJar, mapAllocationBatch
 } from './helpers/mappers';
 import { Promotion, Bundle, SpecialOrder, Market, Product } from '../../types';
 
@@ -71,7 +72,8 @@ export const useStore = create<AppState>()(
                     productionForecasts, unallocatedProfitsData, allocationProfilesData,
                     promotionsData, bundlesData, bundleItemsData,
                     specialOrdersData, specialOrderItemsData, marketSchedulesData,
-                    quotationsData, invoicesData, receiptsData, externalShopsData
+                    quotationsData, invoicesData, receiptsData, externalShopsData,
+                    financeJarsData, allocationBatchesData
                 ] = await Promise.all([
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     fetchAllRows<any>('products'),
@@ -92,6 +94,8 @@ export const useStore = create<AppState>()(
                     fetchAllRows<any>('invoices', { orderBy: 'created_at', ascending: false }),
                     fetchAllRows<any>('receipts', { orderBy: 'created_at', ascending: false }),
                     fetchAllRows<any>('external_shops', { orderBy: 'created_at', ascending: false }),
+                    fetchAllRows<any>('finance_jars', { orderBy: 'sort_order', ascending: true }),
+                    fetchAllRows<any>('allocation_batches', { orderBy: 'created_at', ascending: false }),
                 ]);
 
                 const { data: debtConfigData } = await supabase.from('debt_config').select('*').single();
@@ -164,18 +168,41 @@ export const useStore = create<AppState>()(
                     outliersRemoved: f.outliers_removed
                 })) || [];
 
-                // Map allocation_profiles from Supabase to app format
-                const mappedAllocationProfiles = allocationProfilesData?.map(p => ({
-                    id: p.id,
-                    name: p.name,
-                    allocations: {
-                        Working: Number(p.alloc_working),
-                        CapEx: Number(p.alloc_capex),
-                        Opex: Number(p.alloc_opex),
-                        Emergency: Number(p.alloc_emergency),
-                        Owner: Number(p.alloc_owner)
-                    }
-                })) || [];
+                // Map allocation_profiles from Supabase to app format (prefer JSONB allocations, fallback to 5 legacy columns)
+                const mappedAllocationProfiles = allocationProfilesData?.map(p => {
+                    const hasJsonAllocations =
+                        p.allocations &&
+                        typeof p.allocations === 'object' &&
+                        !Array.isArray(p.allocations) &&
+                        Object.keys(p.allocations).length > 0;
+
+                    const normalizedAllocations: Record<string, number> = hasJsonAllocations
+                        ? Object.fromEntries(
+                            Object.entries(p.allocations as Record<string, unknown>).map(([k, v]) => [k, Number(v) || 0])
+                        )
+                        : {
+                            Working: Number(p.alloc_working) || 0,
+                            CapEx: Number(p.alloc_capex) || 0,
+                            Opex: Number(p.alloc_opex) || 0,
+                            Emergency: Number(p.alloc_emergency) || 0,
+                            Owner: Number(p.alloc_owner) || 0
+                        };
+
+                    return {
+                        id: p.id,
+                        name: p.name,
+                        allocations: normalizedAllocations
+                    };
+                }) || [];
+
+                // Map dynamic finance_jars (active only, sorted by sort_order)
+                const mappedFinanceJars = (financeJarsData || [])
+                    .filter((j) => j.is_active !== false)
+                    .map(mapFinanceJar)
+                    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+
+                // Map allocation_batches (ordered by created_at desc)
+                const mappedAllocationBatches = (allocationBatchesData || []).map(mapAllocationBatch);
 
                 // Map Promotions
                 const mappedPromotions: Promotion[] = (promotionsData || []).map(p => ({
@@ -412,6 +439,8 @@ export const useStore = create<AppState>()(
                             createdAt: p.created_at
                         })) || state.unallocatedProfits,
                         externalShops: externalShopsData ? mappedExternalShops : state.externalShops,
+                        jars: mappedFinanceJars.length > 0 ? mappedFinanceJars : state.jars,
+                        allocationBatches: allocationBatchesData ? mappedAllocationBatches : state.allocationBatches,
                         allocationProfiles: mappedAllocationProfiles.length > 0 ? mappedAllocationProfiles : state.allocationProfiles,
                         defaultProfileId: dbDefaultProfileId || state.defaultProfileId,
                         promotions: mappedPromotions,
@@ -451,6 +480,62 @@ export const useStore = create<AppState>()(
                             set(state => ({ transactions: state.transactions.map(t => t.id === payload.new.id ? mapTransaction(payload.new as any) : t) }));
                         } else if (payload.eventType === 'DELETE') {
                             set(state => ({ transactions: state.transactions.filter(t => t.id !== payload.old.id) }));
+                        }
+                        get().recalculateJarBalances();
+                    })
+                    .subscribe();
+
+                // Finance Jars (Dynamic Jars v3)
+                supabase.channel('public:finance_jars')
+                    .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_jars' }, (payload) => {
+                        if (payload.eventType === 'INSERT') {
+                            const incoming = mapFinanceJar(payload.new as any);
+                            if (incoming.isActive === false) return;
+                            set(state => {
+                                if (state.jars.some(j => j.id === incoming.id)) return state;
+                                return {
+                                    jars: [...state.jars, incoming].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+                                };
+                            });
+                        } else if (payload.eventType === 'UPDATE') {
+                            const incoming = mapFinanceJar(payload.new as any);
+                            set(state => {
+                                if (incoming.isActive === false) {
+                                    return { jars: state.jars.filter(j => j.id !== incoming.id) };
+                                }
+                                const exists = state.jars.some(j => j.id === incoming.id);
+                                const nextJars = exists
+                                    ? state.jars.map(j => j.id === incoming.id ? { ...incoming, balance: j.balance } : j)
+                                    : [...state.jars, incoming];
+                                return {
+                                    jars: nextJars.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+                                };
+                            });
+                        } else if (payload.eventType === 'DELETE') {
+                            set(state => ({ jars: state.jars.filter(j => j.id !== (payload.old as any).id) }));
+                        }
+                        get().recalculateJarBalances();
+                    })
+                    .subscribe();
+
+                // Allocation Batches (History & Undo v3)
+                supabase.channel('public:allocation_batches')
+                    .on('postgres_changes', { event: '*', schema: 'public', table: 'allocation_batches' }, (payload) => {
+                        if (payload.eventType === 'INSERT') {
+                            const incoming = mapAllocationBatch(payload.new as any);
+                            set(state => {
+                                if (state.allocationBatches.some(b => b.id === incoming.id)) return state;
+                                return { allocationBatches: [incoming, ...state.allocationBatches] };
+                            });
+                        } else if (payload.eventType === 'UPDATE') {
+                            const incoming = mapAllocationBatch(payload.new as any);
+                            set(state => ({
+                                allocationBatches: state.allocationBatches.map(b => b.id === incoming.id ? incoming : b)
+                            }));
+                        } else if (payload.eventType === 'DELETE') {
+                            set(state => ({
+                                allocationBatches: state.allocationBatches.filter(b => b.id !== (payload.old as any).id)
+                            }));
                         }
                     })
                     .subscribe();

@@ -166,3 +166,169 @@
 .animate-float {
   animation: float 3s ease-in-out infinite;
 }
+
+/* =========================================================
+   Allocation Station v3 — Warm Bakery Ledger Primitives
+   ========================================================= */
+
+@keyframes bakeryDialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+dialog.bakery-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid #E7DDD1;
+  border-radius: 1.25rem;
+  background-color: #FFFBF5;
+  color: #2C1E16;
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 2rem);
+  box-shadow: 0 24px 48px -12px rgba(44, 30, 22, 0.24), 0 0 0 1px rgba(44, 30, 22, 0.04);
+  overflow: hidden;
+}
+
+dialog.bakery-dialog:modal {
+  overscroll-behavior: contain;
+  animation: bakeryDialogIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+dialog.bakery-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(44, 30, 22, 0.48);
+  backdrop-filter: blur(4px);
+}
+
+/* Native Range Slider — Editorial Bakery Ledger */
+.bakery-slider {
+  --slider-fill-color: #B45309;
+  --slider-track-bg: #E7DDD1;
+  --slider-progress: 0%;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.bakery-slider:focus {
+  outline: none;
+}
+
+/* WebKit (Chrome, Safari, Edge) */
+.bakery-slider::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) 0%,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-bg) var(--slider-progress),
+    var(--slider-track-bg) 100%
+  );
+  border: 1px solid rgba(44, 30, 22, 0.06);
+}
+
+.bakery-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 22px;
+  width: 22px;
+  margin-top: -8px;
+  border-radius: 9999px;
+  background-color: #FFFBF5;
+  border: 2.5px solid var(--slider-fill-color);
+  box-shadow: 0 1px 4px rgba(44, 30, 22, 0.24);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.bakery-slider:not(:disabled):hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+  box-shadow: 0 2px 8px rgba(44, 30, 22, 0.28);
+}
+
+.bakery-slider:not(:disabled):active::-webkit-slider-thumb {
+  transform: scale(1.14);
+}
+
+.bakery-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px #FFFBF5, 0 0 0 5.5px #B45309;
+}
+
+/* Firefox */
+.bakery-slider::-moz-range-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--slider-track-bg);
+  border: 1px solid rgba(44, 30, 22, 0.06);
+}
+
+.bakery-slider::-moz-range-progress {
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--slider-fill-color);
+}
+
+.bakery-slider::-moz-range-thumb {
+  height: 22px;
+  width: 22px;
+  border-radius: 9999px;
+  background-color: #FFFBF5;
+  border: 2.5px solid var(--slider-fill-color);
+  box-shadow: 0 1px 4px rgba(44, 30, 22, 0.24);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.bakery-slider:not(:disabled):hover::-moz-range-thumb {
+  transform: scale(1.08);
+  box-shadow: 0 2px 8px rgba(44, 30, 22, 0.28);
+}
+
+.bakery-slider:not(:disabled):active::-moz-range-thumb {
+  transform: scale(1.14);
+}
+
+.bakery-slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px #FFFBF5, 0 0 0 5.5px #B45309;
+}
+
+.bakery-slider:focus-visible {
+  outline: 2px solid transparent;
+}
+
+.bakery-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.bakery-dialog:modal {
+    animation: none;
+  }
+
+  .bakery-slider::-webkit-slider-thumb,
+  .bakery-slider::-moz-range-thumb {
+    transition: none;
+  }
+
+  .bakery-slider:not(:disabled):hover::-webkit-slider-thumb,
+  .bakery-slider:not(:disabled):active::-webkit-slider-thumb,
+  .bakery-slider:not(:disabled):hover::-moz-range-thumb,
+  .bakery-slider:not(:disabled):active::-moz-range-thumb {
+    transform: none;
+  }
+}

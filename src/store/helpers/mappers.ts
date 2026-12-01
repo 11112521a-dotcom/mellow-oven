@@ -1,5 +1,5 @@
 // src/store/helpers/mappers.ts
-import { Transaction, Ingredient, ProductSaleLog, DailyInventory, Product } from '../../../types';
+import { Transaction, Ingredient, ProductSaleLog, DailyInventory, Product, Jar, AllocationBatch } from '../../../types';
 import { ProductionForecast } from '../../lib/forecasting/types';
 import { JarType } from '../../../types';
 
@@ -12,7 +12,37 @@ export const mapTransaction = (t: Record<string, any>): Transaction => ({
     toJar: t.to_jar as JarType,
     description: t.description ?? '',
     category: t.category,
-    marketId: t.market_id
+    marketId: t.market_id,
+    walletId: t.wallet_id ?? null
+});
+
+export const mapFinanceJar = (j: Record<string, any>): Jar => ({
+    id: String(j.id),
+    name: j.name ?? String(j.id),
+    description: j.description ?? '',
+    color: j.color ?? undefined,
+    icon: j.icon ?? undefined,
+    allocationPercent: Number(j.allocation_percent) || 0,
+    sortOrder: j.sort_order !== undefined && j.sort_order !== null ? Number(j.sort_order) : 0,
+    isActive: j.is_active !== false,
+    balance: 0
+});
+
+export const mapAllocationBatch = (b: Record<string, any>): AllocationBatch => ({
+    id: String(b.id),
+    createdAt: b.created_at ?? new Date().toISOString(),
+    walletId: b.wallet_id ?? null,
+    source: b.source === 'profit' ? 'profit' : 'manual',
+    totalAmount: Number(b.total_amount) || 0,
+    debtDeducted: Number(b.debt_deducted) || 0,
+    allocations: b.allocations && typeof b.allocations === 'object' ? b.allocations : {},
+    jarAmounts: b.jar_amounts && typeof b.jar_amounts === 'object' ? b.jar_amounts : {},
+    transactionIds: Array.isArray(b.transaction_ids) ? b.transaction_ids : [],
+    profitDeductions: Array.isArray(b.profit_deductions) ? b.profit_deductions : [],
+    profileName: b.profile_name ?? null,
+    note: b.note ?? null,
+    isReverted: Boolean(b.is_reverted),
+    revertedAt: b.reverted_at ?? null
 });
 
 export const mapIngredient = (i: Record<string, any>): Ingredient => ({

@@ -4,7 +4,8 @@ import {
     JarType, Market, Goal, Alert, JarHistory, JarCustomization,
     UnallocatedProfit, ProductSaleLog, AllocationProfile, StockLog,
     DailyInventory, Promotion, Bundle, BundleItem, SpecialOrder,
-    SpecialOrderItem, SpecialOrderStatus, DebtAllocationConfig
+    SpecialOrderItem, SpecialOrderStatus, DebtAllocationConfig,
+    AllocationBatch, ProfitDeductionRef
 } from '../../types';
 import type { ForecastOutput } from '../lib/forecasting';
 import { ProductionForecast } from '../lib/forecasting/types';
@@ -31,12 +32,19 @@ export interface FinanceSlice {
     jarHistory: JarHistory[];
     jarCustomizations: JarCustomization[];
     allocationProfiles: AllocationProfile[];
+    allocationBatches: AllocationBatch[];
     defaultProfileId: string | null;
 
     // NEW: Multi-Wallet Support
     selectedWalletId: string | null; // null = Main Store, UUID = External Shop
     setSelectedWalletId: (id: string | null) => void;
     recalculateJarBalances: () => void;
+
+    // Dynamic Jars Management (v3.0)
+    addJar: (input: { name: string; description: string; color: string; icon: string; allocationPercent?: number }) => Promise<Jar>;
+    updateJar: (id: string, updates: Partial<Pick<Jar, 'name' | 'description' | 'color' | 'icon' | 'allocationPercent' | 'sortOrder'>>) => Promise<void>;
+    deleteJar: (id: string, transferToJarId?: string) => Promise<void>;
+    undoAllocationBatch: (batchId: string) => Promise<void>;
 
     // Debt-First Allocation (v2.0)
     debtConfig: DebtAllocationConfig;
@@ -78,7 +86,8 @@ export interface FinanceSlice {
         allocations: Record<JarType, number>,
         fromProfit?: boolean,
         specificProfits?: { id: string; amount: number }[],
-        manualDebtAmount?: number
+        manualDebtAmount?: number,
+        profileName?: string
     ) => Promise<void>;
 }
 
@@ -272,7 +281,8 @@ export type {
     JarType, Market, Goal, Alert, JarHistory, JarCustomization,
     UnallocatedProfit, ProductSaleLog, AllocationProfile, StockLog,
     DailyInventory, Promotion, Bundle, BundleItem, SpecialOrder,
-    SpecialOrderItem, SpecialOrderStatus, ForecastOutput, ProductionForecast
+    SpecialOrderItem, SpecialOrderStatus, ForecastOutput, ProductionForecast,
+    AllocationBatch, ProfitDeductionRef
 };
 
 // Re-export new types
