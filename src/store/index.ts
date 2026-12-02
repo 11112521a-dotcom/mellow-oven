@@ -19,7 +19,7 @@ import { supabase, fetchAllRows } from '../lib/supabase';
 import {
     mapTransaction, mapIngredient, mapProductSaleLog,
     mapDailyInventory, mapProductionForecast, mapProduct,
-    mapFinanceJar, mapAllocationBatch
+    mapFinanceJar, mapAllocationBatch, mapMarket, mapVehicleConfig
 } from './helpers/mappers';
 import { Promotion, Bundle, SpecialOrder, Market, Product } from '../../types';
 
@@ -98,7 +98,10 @@ export const useStore = create<AppState>()(
                     fetchAllRows<any>('allocation_batches', { orderBy: 'created_at', ascending: false }),
                 ]);
 
-                const { data: debtConfigData } = await supabase.from('debt_config').select('*').single();
+                const [{ data: debtConfigData }, { data: vehicleConfigData }] = await Promise.all([
+                    supabase.from('debt_config').select('*').limit(1).maybeSingle(),
+                    supabase.from('vehicle_config').select('*').limit(1).maybeSingle()
+                ]);
 
                 // Map snake_case from DB to camelCase for App
                 const mappedIngredients = ingredients?.map(i => ({
@@ -406,6 +409,7 @@ export const useStore = create<AppState>()(
                     const mappedMarkets = markets?.map((row: any) => {
                         const override = overridesMap.get(row.id);
                         const existingStateMarket = state.markets.find((m: any) => m.id === row.id);
+                        const mapped = mapMarket(row, existingStateMarket);
 
                         const finalIsActive = override?.isActive !== undefined 
                             ? override.isActive 
@@ -416,7 +420,7 @@ export const useStore = create<AppState>()(
                         const finalType = override?.type || row.type || existingStateMarket?.type || 'market';
 
                         return {
-                            ...row,
+                            ...mapped,
                             isActive: finalIsActive,
                             type: finalType
                         };
@@ -457,7 +461,10 @@ export const useStore = create<AppState>()(
                             safetyRatio: Number(debtConfigData.safety_ratio),
                             targetAmount: Number(debtConfigData.target_amount),
                             accumulatedAmount: Number(debtConfigData.accumulated_amount)
-                        } : state.debtConfig
+                        } : state.debtConfig,
+                        vehicleConfig: vehicleConfigData
+                            ? mapVehicleConfig(vehicleConfigData)
+                            : state.vehicleConfig
                     };
                 });
                 get().generateAlerts();
@@ -585,10 +592,14 @@ export const useStore = create<AppState>()(
                         if (payload.eventType === 'INSERT') {
                             set(state => {
                                 if (state.markets.some(m => m.id === payload.new.id)) return state;
-                                return { markets: [...state.markets, payload.new as Market] };
+                                return { markets: [...state.markets, mapMarket(payload.new as any)] };
                             });
                         } else if (payload.eventType === 'UPDATE') {
-                            set(state => ({ markets: state.markets.map(m => m.id === payload.new.id ? payload.new as Market : m) }));
+                            set(state => ({
+                                markets: state.markets.map(m =>
+                                    m.id === payload.new.id ? mapMarket(payload.new as any, m) : m
+                                )
+                            }));
                         } else if (payload.eventType === 'DELETE') {
                             set(state => ({ markets: state.markets.filter(m => m.id !== payload.old.id) }));
                         }
@@ -657,7 +668,8 @@ export const useStore = create<AppState>()(
                 jars: state.jars,
                 jarCustomizations: state.jarCustomizations,
                 defaultProfileId: state.defaultProfileId,
-                debtConfig: state.debtConfig  // Persist debt configuration
+                debtConfig: state.debtConfig,  // Persist debt configuration
+                vehicleConfig: state.vehicleConfig
                 // products: state.products,      // REMOVED - Zombie Data Risk
                 // productSales: state.productSales  // REMOVED - Zombie Data Risk
             })

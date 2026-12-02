@@ -15,6 +15,18 @@ import {
   normalizeAllocationsForJars,
   getRemainderJarId,
 } from '@/src/lib/finance/allocationMath';
+import {
+  buildFuelTripsFromProfits,
+  calculateFuelCost,
+  resolveFuelPriceForVehicle,
+} from '@/src/lib/finance/fuelCalculator';
+import {
+  fetchThaiOilPrices,
+  getCachedThaiOilPrices,
+  FUEL_STATION_OPTIONS,
+  FUEL_TYPE_OPTIONS,
+  type ThaiOilPriceData,
+} from '@/src/lib/finance/thaiOilPriceService';
 import { AllocationJarCard } from './AllocationJarCard';
 import { JarManageModal } from './JarManageModal';
 import { AllocationHistoryModal } from './AllocationHistoryModal';
@@ -46,6 +58,8 @@ import {
   Scale,
   History,
   Pin,
+  Fuel,
+  Route,
 } from 'lucide-react';
 import { NumberInput } from '@/src/components/ui/NumberInput';
 
@@ -56,7 +70,9 @@ interface AllocationStationProps {
     fromProfit: boolean,
     specificProfits?: { id: string; amount: number }[],
     manualDebtAmount?: number,
-    profileName?: string
+    profileName?: string,
+    manualFuelAmount?: number,
+    fuelNote?: string
   ) => Promise<void>;
 }
 
@@ -119,6 +135,9 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
     fetchDailyInventory,
     debtConfig,
     updateDebtConfig,
+    vehicleConfig,
+    updateVehicleConfig,
+    markets,
     selectedWalletId,
   } = useStore(
     useShallow((state) => ({
@@ -142,6 +161,9 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
       fetchDailyInventory: state.fetchDailyInventory,
       debtConfig: state.debtConfig,
       updateDebtConfig: state.updateDebtConfig,
+      vehicleConfig: state.vehicleConfig,
+      updateVehicleConfig: state.updateVehicleConfig,
+      markets: state.markets,
       selectedWalletId: state.selectedWalletId,
     }))
   );
@@ -157,11 +179,15 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
   const [successAllocatedData, setSuccessAllocatedData] = useState<{
     amount: number;
     debtDeducted: number;
+    fuelDeducted: number;
+    workingAmount: number;
     profileName?: string;
     allocatedJars: AllocatedJarSnapshot[];
   }>({
     amount: 0,
     debtDeducted: 0,
+    fuelDeducted: 0,
+    workingAmount: 0,
     allocatedJars: [],
   });
 
@@ -214,6 +240,57 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
 
   // Debt-First Allocation - Local Editing State
   const [showDebtSettings, setShowDebtSettings] = useState(false);
+
+  // Fuel Deduction State (Live Oil Price + Market Trips + Manual Override)
+  const [oilData, setOilData] = useState<ThaiOilPriceData | null>(null);
+  const [cachedOilData, setCachedOilData] = useState<ThaiOilPriceData | null>(() =>
+    getCachedThaiOilPrices()
+  );
+  const [isRefreshingOil, setIsRefreshingOil] = useState(false);
+  const [excludedAutoTripKeys, setExcludedAutoTripKeys] = useState<string[]>([]);
+  const [extraMarketTrips, setExtraMarketTrips] = useState<
+    Array<{ id: string; marketId: string }>
+  >([]);
+  const [marketPickerId, setMarketPickerId] = useState<string>('');
+  const [fuelOverrideInput, setFuelOverrideInput] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsRefreshingOil(true);
+    void fetchThaiOilPrices()
+      .then((data) => {
+        if (!cancelled && data) {
+          setOilData(data);
+          setCachedOilData(data);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsRefreshingOil(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleRefreshOilPrices = useCallback(async () => {
+    setIsRefreshingOil(true);
+    try {
+      const fresh = await fetchThaiOilPrices(true);
+      if (fresh) {
+        setOilData(fresh);
+        setCachedOilData(fresh);
+      }
+    } finally {
+      setIsRefreshingOil(false);
+    }
+  }, []);
+
+  // Reset per-round trip edits & manual override when switching source or date
+  useEffect(() => {
+    setExcludedAutoTripKeys([]);
+    setExtraMarketTrips([]);
+    setFuelOverrideInput(null);
+  }, [allocationSource, selectedProfitDate]);
   const [localDebtConfig, setLocalDebtConfig] = useState({
     fixedAmount: debtConfig.fixedAmount,
     safetyThreshold: debtConfig.safetyThreshold,
@@ -340,7 +417,181 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
   ]);
 
   const effectiveDebtAmount = effectiveDebt.amount;
-  const workingAmount = Math.max(0, numAmount - effectiveDebtAmount);
+
+  // Fuel Deduction Calculation (Auto-match from profits + On-the-spot market trips + Override)
+  const resolvedFuelPrice = useMemo(
+    () => resolveFuelPriceForVehicle(vehicleConfig, oilData, cachedOilData),
+    [vehicleConfig, oilData, cachedOilData]
+  );
+
+  const selectableFuelMarkets = useMemo(
+    () =>
+      markets.filter(
+        (m) => m.isActive !== false && (m.type === 'market' || !m.type)
+      ),
+    [markets]
+  );
+
+  const activeProfitsForFuel = useMemo(() => {
+    if (allocationSource !== 'profit') return [];
+    if (selectedProfitDate === 'all') {
+      return filteredProfits.filter((p) => p.amount > 0);
+    }
+    return getUnallocatedByDate(selectedProfitDate).filter((p) => p.amount > 0);
+  }, [allocationSource, selectedProfitDate, filteredProfits, getUnallocatedByDate]);
+
+  const autoFuelSummary = useMemo(
+    () =>
+      buildFuelTripsFromProfits(
+        activeProfitsForFuel,
+        markets,
+        vehicleConfig.kmPerLiter,
+        resolvedFuelPrice.price
+      ),
+    [activeProfitsForFuel, markets, vehicleConfig.kmPerLiter, resolvedFuelPrice.price]
+  );
+
+  const activeAutoTrips = useMemo(
+    () => autoFuelSummary.trips.filter((trip) => !excludedAutoTripKeys.includes(trip.key)),
+    [autoFuelSummary.trips, excludedAutoTripKeys]
+  );
+
+  const resolvedExtraTrips = useMemo(() => {
+    return extraMarketTrips
+      .map((entry) => {
+        const market = markets.find((m) => m.id === entry.marketId);
+        if (!market) return null;
+        const distanceKm =
+          typeof market.roundTripDistanceKm === 'number' &&
+          Number.isFinite(market.roundTripDistanceKm) &&
+          market.roundTripDistanceKm > 0
+            ? market.roundTripDistanceKm
+            : 0;
+        const calc = calculateFuelCost(
+          distanceKm,
+          vehicleConfig.kmPerLiter,
+          resolvedFuelPrice.price
+        );
+        return {
+          id: entry.id,
+          marketId: market.id,
+          marketName: market.name,
+          roundTripDistanceKm: distanceKm,
+          fuelCost: calc.roundedCost,
+          hasDistanceConfigured: distanceKm > 0,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [extraMarketTrips, markets, vehicleConfig.kmPerLiter, resolvedFuelPrice.price]);
+
+  const totalTripDistanceKm = useMemo(() => {
+    const autoKm = activeAutoTrips.reduce((sum, t) => sum + t.roundTripDistanceKm, 0);
+    const extraKm = resolvedExtraTrips.reduce((sum, t) => sum + t.roundTripDistanceKm, 0);
+    return Math.round((autoKm + extraKm) * 100) / 100;
+  }, [activeAutoTrips, resolvedExtraTrips]);
+
+  const calculatedTripFuelCost = useMemo(() => {
+    const autoCost = activeAutoTrips.reduce((sum, t) => sum + t.fuelCost, 0);
+    const extraCost = resolvedExtraTrips.reduce((sum, t) => sum + t.fuelCost, 0);
+    return Math.round((autoCost + extraCost) * 100) / 100;
+  }, [activeAutoTrips, resolvedExtraTrips]);
+
+  const totalTripCount = activeAutoTrips.length + resolvedExtraTrips.length;
+
+  const parsedFuelOverride = useMemo(() => {
+    if (fuelOverrideInput === null) return null;
+    const trimmed = fuelOverrideInput.trim();
+    if (!trimmed || trimmed === '.') return 0;
+    const parsed = Number.parseFloat(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : 0;
+  }, [fuelOverrideInput]);
+
+  const maxDeductibleFuel = Math.max(0, numAmount - effectiveDebtAmount);
+  const rawFuelAmount =
+    !vehicleConfig.isFuelDeductionEnabled || numAmount <= 0
+      ? 0
+      : parsedFuelOverride !== null
+        ? parsedFuelOverride
+        : calculatedTripFuelCost;
+
+  const effectiveFuelAmount = Math.min(rawFuelAmount, maxDeductibleFuel);
+
+  const fuelNote = useMemo(() => {
+    if (effectiveFuelAmount <= 0) return undefined;
+    const tripNames = [
+      ...activeAutoTrips.map((t) => t.marketName),
+      ...resolvedExtraTrips.map((t) => t.marketName),
+    ];
+    if (tripNames.length > 0) {
+      const uniqueNames = [...new Set(tripNames)];
+      const distancePart =
+        totalTripDistanceKm > 0 ? ` (${totalTripDistanceKm.toLocaleString('th-TH')} กม.)` : '';
+      const suffix = parsedFuelOverride !== null ? ' [ปรับยอดเอง]' : '';
+      return `หักค่าน้ำมันไป-กลับ: ${uniqueNames.join(', ')}${distancePart}${suffix}`;
+    }
+    const vehicleLabel = vehicleConfig.vehicleName?.trim() || 'รถร้าน';
+    return `หักค่าน้ำมันไป-กลับตลาด (${vehicleLabel})`;
+  }, [
+    effectiveFuelAmount,
+    activeAutoTrips,
+    resolvedExtraTrips,
+    totalTripDistanceKm,
+    parsedFuelOverride,
+    vehicleConfig.vehicleName,
+  ]);
+
+  const fuelSourceBadge = useMemo(() => {
+    switch (resolvedFuelPrice.source) {
+      case 'api':
+        return {
+          label: resolvedFuelPrice.dateLabel
+            ? `API สด (${resolvedFuelPrice.dateLabel})`
+            : 'API สด',
+          className: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]',
+        };
+      case 'custom':
+        return {
+          label: 'กำหนดเอง',
+          className: 'border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]',
+        };
+      case 'cache':
+        return {
+          label: 'แคช',
+          className: 'border-[#DFD2C3] bg-[#F6EFE6] text-[#5E4033]',
+        };
+      default:
+        return {
+          label: 'ราคาอ้างอิง',
+          className: 'border-stone-200 bg-stone-100 text-stone-600',
+        };
+    }
+  }, [resolvedFuelPrice]);
+
+  const fuelTypeLabel = useMemo(
+    () =>
+      FUEL_TYPE_OPTIONS.find((opt) => opt.key === vehicleConfig.fuelType)?.shortLabel ||
+      vehicleConfig.fuelType,
+    [vehicleConfig.fuelType]
+  );
+
+  const fuelStationLabel = useMemo(
+    () =>
+      FUEL_STATION_OPTIONS.find((opt) => opt.key === vehicleConfig.fuelStation)?.shortLabel ||
+      vehicleConfig.fuelStation,
+    [vehicleConfig.fuelStation]
+  );
+
+  const handleAddExtraMarketTrip = useCallback(() => {
+    const targetId = marketPickerId || selectableFuelMarkets[0]?.id;
+    if (!targetId) return;
+    setExtraMarketTrips((prev) => [
+      ...prev,
+      { id: crypto.randomUUID(), marketId: targetId },
+    ]);
+    setFuelOverrideInput(null);
+  }, [marketPickerId, selectableFuelMarkets]);
+
+  const workingAmount = Math.max(0, numAmount - effectiveDebtAmount - effectiveFuelAmount);
 
   const debtProgress =
     debtConfig.targetAmount > 0
@@ -719,6 +970,8 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
       setSuccessAllocatedData({
         amount: numAmount,
         debtDeducted: effectiveDebtAmount,
+        fuelDeducted: effectiveFuelAmount,
+        workingAmount,
         profileName: activeProfile?.name,
         allocatedJars: snapshotJars,
       });
@@ -729,7 +982,9 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
         allocationSource === 'profit',
         specificProfits,
         effectiveDebtAmount,
-        activeProfile?.name
+        activeProfile?.name,
+        effectiveFuelAmount,
+        fuelNote
       );
 
       setShowSuccess(true);
@@ -737,6 +992,9 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
       if (allocationSource === 'manual') {
         setAmount('');
       }
+      setFuelOverrideInput(null);
+      setExtraMarketTrips([]);
+      setExcludedAutoTripKeys([]);
       const emptyAmounts: Record<string, string> = {};
       for (const jar of activeJars) {
         emptyAmounts[jar.id] = '';
@@ -1011,50 +1269,75 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
               </div>
             )}
 
-            {/* Debt Deduction Breakdown */}
-            {debtConfig.isEnabled && numAmount > 0 && effectiveDebtAmount > 0 && (
-              <div className="mt-4">
-                <div className="bg-rose-50 rounded-xl p-3 border border-rose-200/70 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-rose-100 rounded-lg text-rose-600">
-                      <Target size={16} />
+            {/* Debt & Fuel Deduction Waterfall */}
+            {numAmount > 0 && (effectiveDebtAmount > 0 || effectiveFuelAmount > 0) && (
+              <div className="mt-4 space-y-2">
+                {debtConfig.isEnabled && effectiveDebtAmount > 0 && (
+                  <div className="bg-rose-50 rounded-xl p-3 border border-rose-200/70 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 bg-rose-100 rounded-lg text-rose-600">
+                        <Target size={16} />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-rose-800">หักเข้ากองทุนหนี้</p>
+                        <p className="text-[11px] text-rose-600 tabular-nums">
+                          {effectiveDebt.days > 1
+                            ? `ทบยอด ${effectiveDebt.days} วัน (${formatCurrency(effectiveDebt.perDayAmount)}/วัน)`
+                            : `หักรายวัน (${formatCurrency(effectiveDebt.perDayAmount)}/วัน)`}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-xs font-bold text-rose-800">หักเข้ากองทุนหนี้</p>
-                      <p className="text-[11px] text-rose-600 tabular-nums">
-                        {effectiveDebt.days > 1
-                          ? `ทบยอด ${effectiveDebt.days} วัน (${formatCurrency(effectiveDebt.perDayAmount)}/วัน)`
-                          : `หักรายวัน (${formatCurrency(effectiveDebt.perDayAmount)}/วัน)`}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {effectiveDebt.isBelowThreshold && (
-                        <span className="text-[10px] font-bold text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded-md tabular-nums">
-                          Safety {debtConfig.safetyRatio * 100}%
+                    <div className="text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {effectiveDebt.isBelowThreshold && (
+                          <span className="text-[10px] font-bold text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded-md tabular-nums">
+                            Safety {debtConfig.safetyRatio * 100}%
+                          </span>
+                        )}
+                        <span className="text-base font-black tabular-nums text-rose-700">
+                          -{formatCurrency(effectiveDebtAmount)}
                         </span>
-                      )}
-                      <span className="text-base font-black tabular-nums text-rose-700">
-                        -{formatCurrency(effectiveDebtAmount)}
-                      </span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
-                <div className="flex justify-center -my-2 relative z-10">
+                {vehicleConfig.isFuelDeductionEnabled && effectiveFuelAmount > 0 && (
+                  <div className="bg-[#FFF7ED] rounded-xl p-3 border border-[#FED7AA] flex items-center justify-between">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="p-1.5 bg-[#FFEDD5] rounded-lg text-[#C2410C] shrink-0">
+                        <Fuel size={16} aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#9A3412]">หักค่าน้ำมันไป-กลับตลาด</p>
+                        <p className="text-[11px] text-[#C2410C] tabular-nums truncate">
+                          {parsedFuelOverride !== null
+                            ? 'ระบุยอดเองหน้างาน'
+                            : totalTripCount > 0
+                              ? `${totalTripCount} ทริป • ${totalTripDistanceKm.toLocaleString('th-TH')} กม. (฿${resolvedFuelPrice.price.toFixed(2)}/ลิตร)`
+                              : vehicleConfig.vehicleName}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-base font-black tabular-nums text-[#C2410C] shrink-0 ml-2">
+                      -{formatCurrency(effectiveFuelAmount)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex justify-center -my-1 relative z-10">
                   <div className="bg-white rounded-full p-1 border border-[#E7DDD1] text-[#8C7568]">
                     <ChevronDown size={14} />
                   </div>
                 </div>
 
-                <div className="bg-[#F6EFE6] rounded-xl p-3 border border-[#E7DDD1] flex items-center justify-between pt-3.5">
+                <div className="bg-[#F6EFE6] rounded-xl p-3 border border-[#E7DDD1] flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className="p-1.5 bg-emerald-100 rounded-lg text-[#047857]">
                       <PieChart size={16} />
                     </div>
                     <span className="text-xs font-semibold text-[#5E4033]">
-                      ยอดสุทธิหลังหักหนี้
+                      ยอดสุทธิแบ่งเข้ากระเป๋า
                     </span>
                   </div>
                   <span className="text-lg font-black tabular-nums text-[#047857]">
@@ -1088,6 +1371,38 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
                   <h4 className="font-bold text-[#2C1E16] text-sm">
                     สรุปยอดที่จะเข้าแต่ละกระเป๋า
                   </h4>
+                </div>
+
+                {/* Deduction Waterfall Summary inside Preview */}
+                <div className="mb-3.5 space-y-1.5 rounded-xl border border-[#EFE6DA] bg-[#FFFBF5] p-3 text-xs">
+                  <div className="flex items-center justify-between text-[#5E4033]">
+                    <span className="font-medium">ยอดรวมก่อนหัก</span>
+                    <span className="font-bold tabular-nums text-[#2C1E16]">
+                      {formatCurrency(numAmount)}
+                    </span>
+                  </div>
+                  {effectiveDebtAmount > 0 && (
+                    <div className="flex items-center justify-between text-rose-700">
+                      <span className="font-medium">หักหนี้ (Debt-First)</span>
+                      <span className="font-bold tabular-nums">
+                        -{formatCurrency(effectiveDebtAmount)}
+                      </span>
+                    </div>
+                  )}
+                  {effectiveFuelAmount > 0 && (
+                    <div className="flex items-center justify-between text-[#C2410C]">
+                      <span className="font-medium">หักค่าน้ำมันไป-กลับตลาด</span>
+                      <span className="font-bold tabular-nums">
+                        -{formatCurrency(effectiveFuelAmount)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between border-t border-[#E7DDD1] pt-1.5 text-sm">
+                    <span className="font-bold text-[#2C1E16]">ยอดสุทธิแบ่งเข้ากระเป๋า</span>
+                    <span className="font-black tabular-nums text-[#047857]">
+                      {formatCurrency(workingAmount)}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
@@ -1131,9 +1446,9 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
                 </div>
 
                 <div className="mt-3.5 pt-3.5 border-t border-[#E7DDD1] flex justify-between items-center">
-                  <span className="font-semibold text-sm text-[#5E4033]">รวมจัดสรรทั้งหมด</span>
+                  <span className="font-semibold text-sm text-[#5E4033]">ยอดสุทธิเข้ากระเป๋า</span>
                   <span className="text-xl font-black tabular-nums text-[#047857]">
-                    {formatCurrency(numAmount)}
+                    {formatCurrency(workingAmount)}
                   </span>
                 </div>
               </div>
@@ -1836,6 +2151,300 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════
+          PRIORITY DEDUCTION 2: FUEL DEDUCTION (หักค่าน้ำมันไป-กลับตลาด)
+         ═══════════════════════════════════════════════════════════════ */}
+      <div className="mx-6 mb-5">
+        <div
+          className={`rounded-2xl border transition-all duration-300 overflow-hidden ${
+            vehicleConfig.isFuelDeductionEnabled
+              ? 'bg-[#FFF7ED]/70 border-[#FED7AA]'
+              : 'bg-[#F6EFE6]/35 border-[#E7DDD1]'
+          }`}
+        >
+          {/* Header Row */}
+          <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className={`p-2.5 rounded-xl transition-all shrink-0 ${
+                  vehicleConfig.isFuelDeductionEnabled
+                    ? 'bg-[#C2410C] text-white'
+                    : 'bg-[#E7DDD1] text-[#8C7568]'
+                }`}
+              >
+                <Fuel size={18} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-bold text-[#2C1E16] text-sm sm:text-base flex flex-wrap items-center gap-2">
+                  <span>หักค่าน้ำมันไป-กลับตลาด (Fuel Deduction)</span>
+                  {vehicleConfig.isFuelDeductionEnabled && (
+                    <span className="text-[11px] px-2 py-0.5 bg-[#C2410C] text-white rounded-full font-medium">
+                      เปิดใช้งาน
+                    </span>
+                  )}
+                </h3>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#6B5548]">
+                  <span>
+                    {vehicleConfig.vehicleName || 'รถร้าน'} • {fuelStationLabel} {fuelTypeLabel} •{' '}
+                    <strong className="tabular-nums text-[#2C1E16]">
+                      ฿{resolvedFuelPrice.price.toFixed(2)}/ลิตร
+                    </strong>{' '}
+                    ({vehicleConfig.kmPerLiter} กม./ลิตร)
+                  </span>
+                  <span
+                    className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${fuelSourceBadge.className}`}
+                  >
+                    {fuelSourceBadge.label}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {vehicleConfig.isFuelDeductionEnabled && (
+                <button
+                  type="button"
+                  onClick={handleRefreshOilPrices}
+                  disabled={isRefreshingOil}
+                  aria-label="อัปเดตราคาน้ำมันล่าสุด"
+                  title="อัปเดตราคาน้ำมันล่าสุด"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD2C3] bg-white px-3 py-2 text-xs font-semibold text-[#5E4033] transition-colors hover:border-[#B45309] hover:text-[#B45309] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    size={14}
+                    className={isRefreshingOil ? 'animate-spin' : ''}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline">รีเฟรชราคา</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={vehicleConfig.isFuelDeductionEnabled}
+                aria-label="เปิดหรือปิดการหักค่าน้ำมันไป-กลับตลาด"
+                onClick={() =>
+                  void updateVehicleConfig({
+                    isFuelDeductionEnabled: !vehicleConfig.isFuelDeductionEnabled,
+                  })
+                }
+                className={`relative w-13 h-7 rounded-full transition-colors duration-200 ${
+                  vehicleConfig.isFuelDeductionEnabled ? 'bg-[#C2410C]' : 'bg-[#D6C7B8]'
+                }`}
+              >
+                <span
+                  className={`block absolute top-0.5 w-6 h-6 bg-white rounded-full shadow-sm transition-transform duration-200 ${
+                    vehicleConfig.isFuelDeductionEnabled ? 'translate-x-6.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Active Fuel Deduction Controls */}
+          {vehicleConfig.isFuelDeductionEnabled && (
+            <div className="px-5 pb-4 space-y-3">
+              <div className="bg-white rounded-xl p-4 border border-[#FED7AA]/80 space-y-3.5">
+                {/* Active Matched / Selected Trips */}
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-bold text-[#5E4033] flex items-center gap-1.5">
+                      <Route size={14} className="text-[#C2410C]" aria-hidden="true" />
+                      <span>
+                        {allocationSource === 'profit'
+                          ? 'ทริปตลาดที่จับคู่อัตโนมัติ / เพิ่มเอง'
+                          : 'ทริปตลาดที่เลือกสำหรับรอบนี้'}
+                      </span>
+                    </span>
+                    <span className="text-xs font-semibold tabular-nums text-[#7D6658]">
+                      {totalTripCount > 0
+                        ? `รวม ${totalTripCount} ทริป • ${totalTripDistanceKm.toLocaleString('th-TH')} กม. ≈ ${formatCurrency(calculatedTripFuelCost)}`
+                        : 'ยังไม่มีทริปตลาดที่จับคู่ได้'}
+                    </span>
+                  </div>
+
+                  {(activeAutoTrips.length > 0 || resolvedExtraTrips.length > 0) ? (
+                    <div className="flex flex-wrap gap-2">
+                      {activeAutoTrips.map((trip) => (
+                        <span
+                          key={trip.key}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#FED7AA] bg-[#FFF7ED] px-2.5 py-1.5 text-xs text-[#9A3412]"
+                        >
+                          <span className="font-semibold">{trip.marketName}</span>
+                          {selectedProfitDate === 'all' && trip.date && (
+                            <span className="text-[11px] text-[#C2410C]/80">
+                              (
+                              {new Date(trip.date).toLocaleDateString('th-TH', {
+                                day: 'numeric',
+                                month: 'short',
+                              })}
+                              )
+                            </span>
+                          )}
+                          <span className="tabular-nums text-[#7D6658]">
+                            {trip.hasDistanceConfigured
+                              ? `${trip.roundTripDistanceKm} กม. • ${formatCurrency(trip.fuelCost)}`
+                              : 'ยังไม่ระบุ กม.'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExcludedAutoTripKeys((prev) => [...prev, trip.key]);
+                              setFuelOverrideInput(null);
+                            }}
+                            aria-label={`นำทริป ${trip.marketName} ออก`}
+                            className="ml-0.5 rounded-full p-0.5 text-[#C2410C] hover:bg-[#FFEDD5]"
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        </span>
+                      ))}
+
+                      {resolvedExtraTrips.map((trip) => (
+                        <span
+                          key={trip.id}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#FDE68A] bg-[#FEF3C7]/70 px-2.5 py-1.5 text-xs text-[#92400E]"
+                        >
+                          <span className="font-semibold">{trip.marketName}</span>
+                          <span className="tabular-nums text-[#78350F]">
+                            {trip.hasDistanceConfigured
+                              ? `${trip.roundTripDistanceKm} กม. • ${formatCurrency(trip.fuelCost)}`
+                              : 'ยังไม่ระบุ กม.'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExtraMarketTrips((prev) =>
+                                prev.filter((item) => item.id !== trip.id)
+                              );
+                              setFuelOverrideInput(null);
+                            }}
+                            aria-label={`นำทริป ${trip.marketName} ออก`}
+                            className="ml-0.5 rounded-full p-0.5 text-[#92400E] hover:bg-[#FDE68A]"
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#8C7568] bg-[#FFFBF5] border border-dashed border-[#DFD2C3] rounded-lg px-3 py-2">
+                      {allocationSource === 'profit'
+                        ? 'ไม่พบชื่อตลาดที่ตรงกับรายการกำไรในรอบนี้ — สามารถเลือกตลาดเพิ่มหรือกรอกยอดค่าน้ำมันเองด้านล่างได้'
+                        : 'เลือกตลาดที่วิ่งไปขายเพื่อคำนวณค่าน้ำมันอัตโนมัติ หรือกรอกยอดค่าน้ำมันเองด้านล่าง'}
+                    </p>
+                  )}
+
+                  {excludedAutoTripKeys.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExcludedAutoTripKeys([]);
+                        setFuelOverrideInput(null);
+                      }}
+                      className="mt-2 text-xs font-semibold text-[#B45309] underline hover:text-[#92400E]"
+                    >
+                      คืนค่าทริปที่จับคู่อัตโนมัติทั้งหมด
+                    </button>
+                  )}
+                </div>
+
+                {/* Add/Switch Market + Direct Manual Override Controls */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3 border-t border-[#F0E7DC]">
+                  {/* Market Picker */}
+                  <div className="md:col-span-7 flex flex-col gap-1">
+                    <label className="text-xs font-medium text-[#6B5548]">
+                      เพิ่ม / สลับตลาดสำหรับคำนวณค่าน้ำมัน
+                    </label>
+                    <div className="flex gap-2">
+                      <select
+                        value={marketPickerId || selectableFuelMarkets[0]?.id || ''}
+                        onChange={(e) => setMarketPickerId(e.target.value)}
+                        className="flex-1 min-w-0 rounded-xl border border-[#DFD2C3] bg-[#FFFBF5] px-3 py-2 text-xs sm:text-sm font-medium text-[#2C1E16] outline-none focus:border-[#B45309]"
+                      >
+                        {selectableFuelMarkets.length === 0 ? (
+                          <option value="">ยังไม่มีตลาดนัดในระบบ</option>
+                        ) : (
+                          selectableFuelMarkets.map((market) => {
+                            const km = market.roundTripDistanceKm || 0;
+                            const est =
+                              km > 0
+                                ? calculateFuelCost(
+                                    km,
+                                    vehicleConfig.kmPerLiter,
+                                    resolvedFuelPrice.price
+                                  ).roundedCost
+                                : 0;
+                            return (
+                              <option key={market.id} value={market.id}>
+                                {market.name}
+                                {km > 0 ? ` (${km} กม. • ~฿${est})` : ' (ยังไม่ระบุ กม.)'}
+                              </option>
+                            );
+                          })
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleAddExtraMarketTrip}
+                        disabled={selectableFuelMarkets.length === 0}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#C2410C] bg-[#FFF7ED] px-3 py-2 text-xs font-bold text-[#C2410C] transition-colors hover:bg-[#FFEDD5] disabled:opacity-40"
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                        <span>เพิ่มทริป</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* On-the-spot Fuel Amount Override (No Sticky Zero) */}
+                  <div className="md:col-span-5 flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-[#6B5548]">
+                        แก้ยอดหักค่าน้ำมันหน้างาน (บาท)
+                      </label>
+                      {fuelOverrideInput !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setFuelOverrideInput(null)}
+                          className="text-[11px] font-semibold text-[#B45309] underline hover:text-[#92400E]"
+                        >
+                          ใช้ยอดอัตโนมัติ
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#C2410C]">
+                        ฿
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={
+                          fuelOverrideInput !== null
+                            ? fuelOverrideInput
+                            : calculatedTripFuelCost > 0
+                              ? String(calculatedTripFuelCost)
+                              : ''
+                        }
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          if (/^\d*\.?\d*$/.test(next)) {
+                            setFuelOverrideInput(next);
+                          }
+                        }}
+                        placeholder="0"
+                        className="w-full rounded-xl border border-[#DFD2C3] bg-[#FFFBF5] py-2 pl-7 pr-3 text-sm font-bold tabular-nums text-[#2C1E16] outline-none focus:border-[#C2410C] focus:bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════
           MODALS: JAR MANAGE + ALLOCATION HISTORY + RENAME + UNSAVED + SUCCESS
          ═══════════════════════════════════════════════════════════════ */}
       <JarManageModal
@@ -2002,6 +2611,12 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
                   <p className="text-3xl font-black tabular-nums text-[#047857] mt-1">
                     {formatCurrency(successAllocatedData.amount)}
                   </p>
+                  {(successAllocatedData.debtDeducted > 0 ||
+                    successAllocatedData.fuelDeducted > 0) && (
+                    <p className="text-xs font-semibold tabular-nums text-[#5E4033] mt-1.5">
+                      ยอดสุทธิแบ่งเข้ากระเป๋า: {formatCurrency(successAllocatedData.workingAmount)}
+                    </p>
+                  )}
                 </div>
 
                 {/* Dynamic Jar Distribution Snapshot */}
@@ -2013,6 +2628,18 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
                       </span>
                       <span className="text-sm font-black tabular-nums text-rose-700">
                         -{formatCurrency(successAllocatedData.debtDeducted)}
+                      </span>
+                    </div>
+                  )}
+
+                  {successAllocatedData.fuelDeducted > 0 && (
+                    <div className="flex items-center justify-between bg-[#FFF7ED] rounded-xl px-3.5 py-2.5 border border-[#FED7AA]">
+                      <span className="text-xs font-bold text-[#9A3412] flex items-center gap-1.5">
+                        <Fuel size={13} aria-hidden="true" />
+                        หักค่าน้ำมันไป-กลับตลาด
+                      </span>
+                      <span className="text-sm font-black tabular-nums text-[#C2410C]">
+                        -{formatCurrency(successAllocatedData.fuelDeducted)}
                       </span>
                     </div>
                   )}

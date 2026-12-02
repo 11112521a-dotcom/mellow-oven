@@ -222,22 +222,37 @@ export const createSalesSlice: StateCreator<AppState, [], [], SalesSlice> = (set
             return { markets: updatedMarkets };
         });
         
-        const dbPayload: any = {
+        const dbPayload: Record<string, unknown> = {
             id: newMarket.id,
             name: newMarket.name,
-            location: newMarket.location,
-            description: newMarket.description,
-            color: newMarket.color,
+            location: newMarket.location ?? null,
+            description: newMarket.description ?? null,
+            color: newMarket.color ?? null,
             is_active: newMarket.isActive,
-            type: newMarket.type
+            type: newMarket.type,
+            round_trip_distance_km: newMarket.roundTripDistanceKm ?? 0,
+            stall_fee: newMarket.stallFee ?? 0,
+            open_time: newMarket.openTime ?? null,
+            close_time: newMarket.closeTime ?? null,
+            contact_name: newMarket.contactName ?? null,
+            contact_phone: newMarket.contactPhone ?? null,
+            zone_slot: newMarket.zoneSlot ?? null,
+            field_notes: newMarket.fieldNotes ?? null,
+            google_maps_url: newMarket.googleMapsUrl ?? null
         };
         
         try {
             const { error } = await supabase.from('markets').insert(dbPayload);
             if (error) {
-                delete dbPayload.is_active;
-                delete dbPayload.type;
-                await supabase.from('markets').insert(dbPayload);
+                console.error('Error inserting market (retrying minimal payload):', error);
+                const minimalPayload = {
+                    id: newMarket.id,
+                    name: newMarket.name,
+                    location: newMarket.location ?? null,
+                    description: newMarket.description ?? null,
+                    color: newMarket.color ?? null
+                };
+                await supabase.from('markets').insert(minimalPayload);
             }
         } catch (e) {}
     },
@@ -253,20 +268,29 @@ export const createSalesSlice: StateCreator<AppState, [], [], SalesSlice> = (set
             return { markets: updatedMarkets };
         });
         
-        const dbUpdates: any = { ...updates };
-        if (updates.isActive !== undefined) {
-            dbUpdates.is_active = updates.isActive;
-            delete dbUpdates.isActive;
-        }
-        
+        const dbUpdates: Record<string, unknown> = {};
+        if (updates.name !== undefined) dbUpdates.name = updates.name;
+        if (updates.location !== undefined) dbUpdates.location = updates.location ?? null;
+        if (updates.description !== undefined) dbUpdates.description = updates.description ?? null;
+        if (updates.color !== undefined) dbUpdates.color = updates.color ?? null;
+        if (updates.isActive !== undefined) dbUpdates.is_active = updates.isActive;
+        if (updates.type !== undefined) dbUpdates.type = updates.type;
+        if (updates.roundTripDistanceKm !== undefined) dbUpdates.round_trip_distance_km = updates.roundTripDistanceKm ?? 0;
+        if (updates.stallFee !== undefined) dbUpdates.stall_fee = updates.stallFee ?? 0;
+        if (updates.openTime !== undefined) dbUpdates.open_time = updates.openTime ?? null;
+        if (updates.closeTime !== undefined) dbUpdates.close_time = updates.closeTime ?? null;
+        if (updates.contactName !== undefined) dbUpdates.contact_name = updates.contactName ?? null;
+        if (updates.contactPhone !== undefined) dbUpdates.contact_phone = updates.contactPhone ?? null;
+        if (updates.zoneSlot !== undefined) dbUpdates.zone_slot = updates.zoneSlot ?? null;
+        if (updates.fieldNotes !== undefined) dbUpdates.field_notes = updates.fieldNotes ?? null;
+        if (updates.googleMapsUrl !== undefined) dbUpdates.google_maps_url = updates.googleMapsUrl ?? null;
+
+        if (Object.keys(dbUpdates).length === 0) return;
+
         try {
             const { error } = await supabase.from('markets').update(dbUpdates).eq('id', id);
             if (error) {
-                delete dbUpdates.is_active;
-                delete dbUpdates.type;
-                if (Object.keys(dbUpdates).length > 0) {
-                    await supabase.from('markets').update(dbUpdates).eq('id', id);
-                }
+                console.error('Error updating market:', error);
             }
         } catch (e) {}
     },

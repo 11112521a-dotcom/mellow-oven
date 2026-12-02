@@ -1,7 +1,28 @@
 // src/store/helpers/mappers.ts
-import { Transaction, Ingredient, ProductSaleLog, DailyInventory, Product, Jar, AllocationBatch } from '../../../types';
+import {
+    Transaction,
+    Ingredient,
+    ProductSaleLog,
+    DailyInventory,
+    Product,
+    Jar,
+    AllocationBatch,
+    Market,
+    VehicleConfig,
+    FuelTypeKey,
+    FuelStationKey,
+    JarType
+} from '../../../types';
 import { ProductionForecast } from '../../lib/forecasting/types';
-import { JarType } from '../../../types';
+
+export const DEFAULT_VEHICLE_CONFIG: VehicleConfig = {
+    vehicleName: 'รถขนส่งร้าน',
+    fuelType: 'gasohol_95',
+    fuelStation: 'ptt',
+    kmPerLiter: 12,
+    customFuelPrice: null,
+    isFuelDeductionEnabled: true,
+};
 
 export const mapTransaction = (t: Record<string, any>): Transaction => ({
     id: t.id,
@@ -35,6 +56,7 @@ export const mapAllocationBatch = (b: Record<string, any>): AllocationBatch => (
     source: b.source === 'profit' ? 'profit' : 'manual',
     totalAmount: Number(b.total_amount) || 0,
     debtDeducted: Number(b.debt_deducted) || 0,
+    fuelDeducted: Number(b.fuel_deducted) || 0,
     allocations: b.allocations && typeof b.allocations === 'object' ? b.allocations : {},
     jarAmounts: b.jar_amounts && typeof b.jar_amounts === 'object' ? b.jar_amounts : {},
     transactionIds: Array.isArray(b.transaction_ids) ? b.transaction_ids : [],
@@ -43,6 +65,47 @@ export const mapAllocationBatch = (b: Record<string, any>): AllocationBatch => (
     note: b.note ?? null,
     isReverted: Boolean(b.is_reverted),
     revertedAt: b.reverted_at ?? null
+});
+
+export const mapMarket = (row: Record<string, any>, fallback?: Partial<Market>): Market => ({
+    id: String(row.id),
+    name: row.name ?? fallback?.name ?? '',
+    location: row.location ?? fallback?.location ?? undefined,
+    description: row.description ?? fallback?.description ?? undefined,
+    color: row.color ?? fallback?.color ?? undefined,
+    isActive: row.is_active !== undefined ? Boolean(row.is_active) : (fallback?.isActive !== undefined ? fallback.isActive : true),
+    type: (row.type ?? fallback?.type ?? 'market') as 'market' | 'consignment',
+    roundTripDistanceKm:
+        row.round_trip_distance_km !== null && row.round_trip_distance_km !== undefined
+            ? Number(row.round_trip_distance_km)
+            : fallback?.roundTripDistanceKm,
+    stallFee:
+        row.stall_fee !== null && row.stall_fee !== undefined
+            ? Number(row.stall_fee)
+            : fallback?.stallFee,
+    openTime: row.open_time ?? fallback?.openTime ?? undefined,
+    closeTime: row.close_time ?? fallback?.closeTime ?? undefined,
+    contactName: row.contact_name ?? fallback?.contactName ?? undefined,
+    contactPhone: row.contact_phone ?? fallback?.contactPhone ?? undefined,
+    zoneSlot: row.zone_slot ?? fallback?.zoneSlot ?? undefined,
+    fieldNotes: row.field_notes ?? fallback?.fieldNotes ?? undefined,
+    googleMapsUrl: row.google_maps_url ?? fallback?.googleMapsUrl ?? undefined,
+});
+
+export const mapVehicleConfig = (row: Record<string, any>): VehicleConfig => ({
+    id: row.id ? String(row.id) : undefined,
+    vehicleName: typeof row.vehicle_name === 'string' && row.vehicle_name.trim()
+        ? row.vehicle_name
+        : DEFAULT_VEHICLE_CONFIG.vehicleName,
+    fuelType: (row.fuel_type || DEFAULT_VEHICLE_CONFIG.fuelType) as FuelTypeKey,
+    fuelStation: (row.fuel_station || DEFAULT_VEHICLE_CONFIG.fuelStation) as FuelStationKey,
+    kmPerLiter: Number(row.km_per_liter) > 0 ? Number(row.km_per_liter) : DEFAULT_VEHICLE_CONFIG.kmPerLiter,
+    customFuelPrice:
+        row.custom_fuel_price !== null && row.custom_fuel_price !== undefined && Number(row.custom_fuel_price) > 0
+            ? Number(row.custom_fuel_price)
+            : null,
+    isFuelDeductionEnabled: row.is_fuel_deduction_enabled !== false,
+    updatedAt: row.updated_at ?? undefined,
 });
 
 export const mapIngredient = (i: Record<string, any>): Ingredient => ({

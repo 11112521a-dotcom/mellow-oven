@@ -1,10 +1,11 @@
 // ============================================================
 // Settings Page
-// Shop Info and Configuration
+// Shop Info and Vehicle/Fuel Configuration
 // ============================================================
 
 import React from 'react';
 import { ShopInfoForm } from '../src/components/Settings/ShopInfoForm';
+import { VehicleFuelForm } from '../src/components/Settings/VehicleFuelForm';
 import { Settings } from 'lucide-react';
 
 const SettingsPage: React.FC = () => {
@@ -17,12 +18,15 @@ const SettingsPage: React.FC = () => {
                     ตั้งค่าระบบ
                 </h1>
                 <p className="mt-2 text-white/80">
-                    จัดการข้อมูลร้าน สำหรับใช้ในใบเสนอราคาและเอกสารอื่นๆ
+                    จัดการข้อมูลร้านสำหรับเอกสาร และการตั้งค่ารถเพื่อคำนวณค่าน้ำมันไป-กลับตลาด
                 </p>
             </div>
 
             {/* Shop Info Form */}
             <ShopInfoForm />
+
+            {/* Vehicle & Fuel Configuration */}
+            <VehicleFuelForm />
         </div>
     );
 };

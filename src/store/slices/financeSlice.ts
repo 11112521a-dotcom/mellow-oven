@@ -11,6 +11,7 @@ import {
     UnallocatedProfit
 } from '../../../types';
 import { calculateAllocationDistribution } from '../../lib/finance/allocationMath';
+import { DEFAULT_VEHICLE_CONFIG } from '../helpers/mappers';
 
 export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = (set, get) => ({
     jars: [
@@ -380,6 +381,77 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         }
     },
 
+    // Vehicle & Fuel Deduction Config
+    vehicleConfig: { ...DEFAULT_VEHICLE_CONFIG },
+
+    updateVehicleConfig: async (config) => {
+        const previousConfig = get().vehicleConfig;
+        const now = new Date().toISOString();
+        const nextConfig = {
+            ...previousConfig,
+            ...config,
+            updatedAt: now,
+        };
+
+        set({ vehicleConfig: nextConfig });
+
+        const dbData = {
+            vehicle_name: nextConfig.vehicleName,
+            fuel_type: nextConfig.fuelType,
+            fuel_station: nextConfig.fuelStation,
+            km_per_liter: nextConfig.kmPerLiter,
+            custom_fuel_price:
+                nextConfig.customFuelPrice !== undefined &&
+                nextConfig.customFuelPrice !== null &&
+                Number(nextConfig.customFuelPrice) > 0
+                    ? Number(nextConfig.customFuelPrice)
+                    : null,
+            is_fuel_deduction_enabled: nextConfig.isFuelDeductionEnabled,
+            updated_at: now,
+        };
+
+        let targetId = nextConfig.id;
+        if (!targetId) {
+            const { data: existingRow } = await supabase
+                .from('vehicle_config')
+                .select('id')
+                .limit(1)
+                .maybeSingle();
+            if (existingRow?.id) {
+                targetId = String(existingRow.id);
+            }
+        }
+
+        if (targetId) {
+            const { error } = await supabase
+                .from('vehicle_config')
+                .update(dbData)
+                .eq('id', targetId);
+            if (error) {
+                console.error('Error updating vehicle_config:', error);
+                set({ vehicleConfig: previousConfig });
+                throw new Error(error.message || 'ไม่สามารถบันทึกการตั้งค่ารถได้');
+            }
+            if (!nextConfig.id) {
+                set((state) => ({ vehicleConfig: { ...state.vehicleConfig, id: targetId } }));
+            }
+        } else {
+            const { data: inserted, error } = await supabase
+                .from('vehicle_config')
+                .insert(dbData)
+                .select('id')
+                .single();
+            if (error) {
+                console.error('Error inserting vehicle_config:', error);
+                set({ vehicleConfig: previousConfig });
+                throw new Error(error.message || 'ไม่สามารถบันทึกการตั้งค่ารถได้');
+            }
+            if (inserted?.id) {
+                set((state) => ({ vehicleConfig: { ...state.vehicleConfig, id: String(inserted.id) } }));
+            }
+        }
+    },
+
     addTransaction: async (transaction) => {
         set((state) => ({ transactions: [transaction, ...state.transactions] }));
         const dbTransaction: Record<string, unknown> = {
@@ -653,24 +725,38 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         return 85;
     },
 
-    executeAllocation: async (amount, allocations, fromProfit = false, specificProfits, manualDebtAmount, profileName) => {
+    executeAllocation: async (
+        amount,
+        allocations,
+        fromProfit = false,
+        specificProfits,
+        manualDebtAmount,
+        profileName,
+        manualFuelAmount,
+        fuelNote
+    ) => {
         const { debtConfig, jars, selectedWalletId: currentWalletId } = get();
 
         // Calculate debt deduction
         let debtDeduction = 0;
-        let workingAmount = amount;
 
         if (manualDebtAmount !== undefined) {
-            debtDeduction = manualDebtAmount;
-            workingAmount = Math.max(0, amount - debtDeduction);
+            debtDeduction = Math.max(0, Number.isFinite(manualDebtAmount) ? manualDebtAmount : 0);
         } else if (debtConfig.isEnabled && amount > 0) {
             if (amount >= debtConfig.safetyThreshold) {
                 debtDeduction = debtConfig.fixedAmount;
             } else {
                 debtDeduction = amount * debtConfig.safetyRatio;
             }
-            workingAmount = amount - debtDeduction;
         }
+
+        // Calculate fuel deduction
+        const fuelDeduction =
+            manualFuelAmount !== undefined && Number.isFinite(manualFuelAmount) && manualFuelAmount > 0
+                ? manualFuelAmount
+                : 0;
+
+        const workingAmount = Math.max(0, amount - debtDeduction - fuelDeduction);
 
         // Calculate distribution dynamically using pure math module
         const { jarAmounts: rawAmounts, remainderJarId } = calculateAllocationDistribution(
@@ -755,6 +841,18 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
             });
         }
 
+        if (fuelDeduction > 0) {
+            transactionsToInsert.push({
+                id: crypto.randomUUID(),
+                date: timestamp,
+                amount: fuelDeduction,
+                type: 'EXPENSE',
+                category: 'FUEL',
+                description: fuelNote?.trim() || 'หักค่าน้ำมันไป-กลับตลาด',
+                walletId: currentWalletId || null
+            });
+        }
+
         Object.entries(rawAmounts).forEach(([jarId, jarAmount]) => {
             if (jarAmount > 0) {
                 const percentage = allocations[jarId as JarType] || 0;
@@ -794,6 +892,7 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
             source: fromProfit ? 'profit' : 'manual',
             totalAmount: amount,
             debtDeducted: debtDeduction,
+            fuelDeducted: fuelDeduction,
             allocations: { ...allocations },
             jarAmounts: { ...rawAmounts },
             transactionIds: transactionsToInsert.map(t => t.id),
@@ -859,6 +958,7 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
             source: newBatch.source,
             total_amount: newBatch.totalAmount,
             debt_deducted: newBatch.debtDeducted,
+            fuel_deducted: newBatch.fuelDeducted,
             allocations: newBatch.allocations,
             jar_amounts: newBatch.jarAmounts,
             transaction_ids: newBatch.transactionIds,

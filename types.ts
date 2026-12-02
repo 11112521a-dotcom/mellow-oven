@@ -25,6 +25,7 @@ export interface AllocationBatch {
   source: 'profit' | 'manual';
   totalAmount: number;
   debtDeducted: number;
+  fuelDeducted: number;
   allocations: Record<string, number>;
   jarAmounts: Record<string, number>;
   transactionIds: string[];
@@ -33,6 +34,34 @@ export interface AllocationBatch {
   note?: string | null;
   isReverted: boolean;
   revertedAt?: string | null;
+}
+
+export type FuelTypeKey =
+  | 'gasohol_95'
+  | 'gasohol_91'
+  | 'gasohol_e20'
+  | 'gasohol_e85'
+  | 'gasoline_95'
+  | 'diesel'
+  | 'premium_diesel';
+
+export type FuelStationKey =
+  | 'ptt'
+  | 'bcp'
+  | 'shell'
+  | 'caltex'
+  | 'pt'
+  | 'susco';
+
+export interface VehicleConfig {
+  id?: string;
+  vehicleName: string;
+  fuelType: FuelTypeKey;
+  fuelStation: FuelStationKey;
+  kmPerLiter: number;
+  customFuelPrice?: number | null;
+  isFuelDeductionEnabled: boolean;
+  updatedAt?: string;
 }
 
 export interface Goal {
@@ -239,6 +268,15 @@ export interface Market {
   color?: string;
   isActive?: boolean;                 // Toggle active/inactive state (default: true)
   type?: 'market' | 'consignment';    // 'market' = ตลาดนัด, 'consignment' = ฝากขาย/ส่งสาขา (default: 'market')
+  roundTripDistanceKm?: number;
+  stallFee?: number;
+  openTime?: string;
+  closeTime?: string;
+  contactName?: string;
+  contactPhone?: string;
+  zoneSlot?: string;
+  fieldNotes?: string;
+  googleMapsUrl?: string;
 }
 
 export interface MarketSchedule {

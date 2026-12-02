@@ -62,10 +62,21 @@ const Financials: React.FC = () => {
         fromProfit: boolean = false,
         specificProfits?: { id: string, amount: number }[],
         manualDebtAmount?: number,
-        profileName?: string
+        profileName?: string,
+        manualFuelAmount?: number,
+        fuelNote?: string
     ) => {
         try {
-            await executeAllocation(amount, allocations, fromProfit, specificProfits, manualDebtAmount, profileName);
+            await executeAllocation(
+                amount,
+                allocations,
+                fromProfit,
+                specificProfits,
+                manualDebtAmount,
+                profileName,
+                manualFuelAmount,
+                fuelNote
+            );
         } catch (error) {
             console.error('Failed to allocate funds:', error);
             throw error;

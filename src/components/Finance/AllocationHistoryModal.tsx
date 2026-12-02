@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Fuel,
   History,
   Loader2,
   RotateCcw,
@@ -268,11 +269,21 @@ export const AllocationHistoryModal: React.FC<AllocationHistoryModalProps> = ({
                           {formatCurrency(batch.totalAmount)}
                         </p>
 
-                        {batch.debtDeducted > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[#F3D9A4] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#92400E]">
-                            <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                            หักคืนหนี้ {formatCurrency(batch.debtDeducted)}
-                          </span>
+                        {(batch.debtDeducted > 0 || (batch.fuelDeducted ?? 0) > 0) && (
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {batch.debtDeducted > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#F3D9A4] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#92400E]">
+                                <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                                หักคืนหนี้ {formatCurrency(batch.debtDeducted)}
+                              </span>
+                            )}
+                            {(batch.fuelDeducted ?? 0) > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#FED7AA] bg-[#FFF7ED] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#9A3412]">
+                                <Fuel className="h-3 w-3" aria-hidden="true" />
+                                หักค่าน้ำมัน -{formatCurrency(batch.fuelDeducted)}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>

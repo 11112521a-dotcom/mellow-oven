@@ -5,7 +5,7 @@ import {
     UnallocatedProfit, ProductSaleLog, AllocationProfile, StockLog,
     DailyInventory, Promotion, Bundle, BundleItem, SpecialOrder,
     SpecialOrderItem, SpecialOrderStatus, DebtAllocationConfig,
-    AllocationBatch, ProfitDeductionRef
+    AllocationBatch, ProfitDeductionRef, VehicleConfig, FuelTypeKey, FuelStationKey
 } from '../../types';
 import type { ForecastOutput } from '../lib/forecasting';
 import { ProductionForecast } from '../lib/forecasting/types';
@@ -51,6 +51,10 @@ export interface FinanceSlice {
     updateDebtConfig: (config: Partial<DebtAllocationConfig>) => Promise<void>;
     addToDebtAccumulated: (amount: number) => Promise<void>;
 
+    // Vehicle & Fuel Deduction Config
+    vehicleConfig: VehicleConfig;
+    updateVehicleConfig: (config: Partial<VehicleConfig>) => Promise<void>;
+
     addTransaction: (transaction: Transaction) => void;
     updateTransaction: (id: string, updates: Partial<Transaction>) => void;
     deleteTransaction: (id: string) => void;
@@ -87,7 +91,9 @@ export interface FinanceSlice {
         fromProfit?: boolean,
         specificProfits?: { id: string; amount: number }[],
         manualDebtAmount?: number,
-        profileName?: string
+        profileName?: string,
+        manualFuelAmount?: number,
+        fuelNote?: string
     ) => Promise<void>;
 }
 
@@ -282,7 +288,7 @@ export type {
     UnallocatedProfit, ProductSaleLog, AllocationProfile, StockLog,
     DailyInventory, Promotion, Bundle, BundleItem, SpecialOrder,
     SpecialOrderItem, SpecialOrderStatus, ForecastOutput, ProductionForecast,
-    AllocationBatch, ProfitDeductionRef
+    AllocationBatch, ProfitDeductionRef, VehicleConfig, FuelTypeKey, FuelStationKey
 };
 
 // Re-export new types
