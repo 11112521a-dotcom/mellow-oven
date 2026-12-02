@@ -131,6 +131,16 @@ export const AccuracyDashboard: React.FC<Props> = ({ data, title }) => {
                 </div>
             )}
 
+            {/* Skipped / Non-selling Days Info Banner */}
+            {(data.summary?.skippedDaysCount ?? 0) > 0 && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+                    <Info size={16} className="shrink-0 text-amber-700" aria-hidden="true" />
+                    <span>
+                        ข้าม <strong className="tabular-nums">{data.summary.skippedDaysCount}</strong> วัน ที่ไม่ได้ออกขาย/วันหยุด เพื่อไม่ให้ดึงคะแนนความแม่นยำลง
+                    </span>
+                </div>
+            )}
+
             {/* Accuracy Scoreboard (Trend) */}
             <div className="bg-white border border-cafe-100 rounded-2xl p-6 shadow-sm mb-6">
                 <div className="flex items-center justify-between mb-6">

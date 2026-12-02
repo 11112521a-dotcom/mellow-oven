@@ -1,5 +1,6 @@
-import { Product, ProductSaleLog, DailyInventory, Market } from '@/types';
+import { Product, ProductSaleLog, DailyInventory, Market, MarketTripLog } from '@/types';
 import { generateChillAdvice } from './aiAdvisor';
+import { isMarketSkippedOnDate } from './profitPlanBuilder';
 
 export interface ProductionForecast {
     id: string;
@@ -103,6 +104,7 @@ export interface AccuracyAnalysisResult {
     summary: {
         totalDays: number;
         daysWithData: number;
+        skippedDaysCount?: number;
         overallAccuracy: number;
         overallBiasPercent: number;
         totalForecasts: number;
@@ -118,16 +120,50 @@ export interface AccuracyAnalysisResult {
     recommendations: Recommendation[];
 }
 
+function parseDayOfWeekSafe(dateStr: string): number {
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec((dateStr || '').trim());
+    if (isoMatch) {
+        const dt = new Date(Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3])));
+        return dt.getUTCDay();
+    }
+    return new Date(dateStr).getDay();
+}
+
+function getTodayDateString(): string {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function isForecastExplicitlySkipped(
+    forecast: ProductionForecast,
+    marketTripLogs: MarketTripLog[]
+): boolean {
+    if (!marketTripLogs || marketTripLogs.length === 0) return false;
+    if (forecast.marketId) {
+        return isMarketSkippedOnDate(forecast.forecastForDate, forecast.marketId, marketTripLogs);
+    }
+    if (forecast.marketName) {
+        const matchingByName = marketTripLogs.filter(
+            log => log.date === forecast.forecastForDate && log.marketName === forecast.marketName
+        );
+        if (matchingByName.length === 0) return false;
+        const latest = matchingByName[matchingByName.length - 1];
+        return latest.status === 'skipped';
+    }
+    return false;
+}
+
 export function analyzeAccuracy(
     forecasts: ProductionForecast[],
     sales: ProductSaleLog[],
     products: Product[],
     dailyInventory: DailyInventory[] = [],
-    markets: Market[] = []
+    markets: Market[] = [],
+    marketTripLogs: MarketTripLog[] = []
 ): AccuracyAnalysisResult {
-    // Helper: Find actual sale
-    const findActualSale = (f: ProductionForecast, salesList: ProductSaleLog[]) => {
-        return salesList.find(s =>
+    // Helper: Find matching actual sales within a market-day slice
+    const findMatchingSales = (f: ProductionForecast, salesList: ProductSaleLog[]) => {
+        return salesList.filter(s =>
             s.productId === f.productId ||
             s.variantId === f.productId ||
             s.productName === f.productName
@@ -135,7 +171,10 @@ export function analyzeAccuracy(
     };
 
     const records: ComparisonRecord[] = [];
+    const activeForecasts: ProductionForecast[] = [];
+    const skippedDayKeys = new Set<string>();
     const dayNames = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+    const todayStr = getTodayDateString();
 
     const consignmentMarketIds = new Set(
         markets.filter(m => m.type === 'consignment').map(m => m.id)
@@ -145,16 +184,52 @@ export function analyzeAccuracy(
         // Exclude consignment markets from AI accuracy analysis 100%
         if (f.marketId && consignmentMarketIds.has(f.marketId)) return;
 
-        const dateObj = new Date(f.forecastForDate);
-        const salesOnDate = sales.filter(s => s.saleDate === f.forecastForDate && (!s.marketId || !consignmentMarketIds.has(s.marketId)));
-        const actualSale = findActualSale(f, salesOnDate);
-        const actualQtyFromSales = actualSale ? actualSale.quantitySold : 0;
-        const hasSalesData = !!actualSale;
+        const dayMarketKey = `${f.forecastForDate}::${f.marketId || f.marketName || 'all'}`;
+
+        // Layer 1: Explicitly marked as skipped in marketTripLogs
+        if (isForecastExplicitlySkipped(f, marketTripLogs)) {
+            skippedDayKeys.add(dayMarketKey);
+            return;
+        }
+
+        const salesOnDate = sales.filter(
+            s => s.saleDate === f.forecastForDate && (!s.marketId || !consignmentMarketIds.has(s.marketId))
+        );
+        const salesOnDateAndMarket = f.marketId
+            ? salesOnDate.filter(
+                s =>
+                    s.marketId === f.marketId ||
+                    (!s.marketId && !!f.marketName && s.marketName === f.marketName)
+            )
+            : salesOnDate;
+
+        // Layer 2: No actual sales at all for this date+market (and no sold inventory) -> treat as not visited
+        const hasAnyMarketSale = salesOnDateAndMarket.some(s => s.quantitySold > 0);
+        const hasInventorySalesForMarketDay = dailyInventory.some(
+            inv =>
+                inv.businessDate === f.forecastForDate &&
+                (!f.marketId || !inv.marketId || inv.marketId === f.marketId) &&
+                inv.soldQty > 0
+        );
+        if (!hasAnyMarketSale && !hasInventorySalesForMarketDay) {
+            if (f.forecastForDate < todayStr) {
+                skippedDayKeys.add(dayMarketKey);
+            }
+            return;
+        }
+
+        activeForecasts.push(f);
+
+        const dayOfWeek = parseDayOfWeekSafe(f.forecastForDate);
+        const matchingSales = findMatchingSales(f, salesOnDateAndMarket);
+        const hasSalesData = matchingSales.length > 0;
+        const actualQtyFromSales = matchingSales.reduce((sum, s) => sum + s.quantitySold, 0);
 
         // CASE 1: Active Sales Day but Item NOT Sent (actualQty = 0)
         // Exclude to prevent false penalties.
         const inventory = dailyInventory.find(inv =>
             inv.businessDate === f.forecastForDate &&
+            (!f.marketId || !inv.marketId || inv.marketId === f.marketId) &&
             (inv.productId === f.productId || inv.variantId === f.productId)
         );
 
@@ -191,7 +266,7 @@ export function analyzeAccuracy(
             }
 
             // Sync ActualQty with Inventory if sales log is missing but inventory exists
-            if (!actualSale && inventory.soldQty > 0) {
+            if (!hasSalesData && inventory.soldQty > 0) {
                 actualQty = inventory.soldQty;
             }
         } else {
@@ -219,8 +294,8 @@ export function analyzeAccuracy(
 
         records.push({
             date: f.forecastForDate,
-            dayOfWeek: dateObj.getDay(),
-            dayName: dayNames[dateObj.getDay()],
+            dayOfWeek,
+            dayName: dayNames[dayOfWeek],
             marketId: f.marketId || '',
             marketName: f.marketName || 'ทุกตลาด',
             productId: f.productId,
@@ -395,9 +470,8 @@ export function analyzeAccuracy(
         });
     });
 
-    // 8. Legacy Comparisons
-    // 8. Legacy Comparisons (Refactored to use robust 'records')
-    const forecastsByDate = forecasts.reduce((acc, f) => {
+    // 8. Legacy Comparisons (Refactored to use robust 'records' and non-skipped active forecasts)
+    const forecastsByDate = activeForecasts.reduce((acc, f) => {
         if (!acc[f.forecastForDate]) acc[f.forecastForDate] = [];
         acc[f.forecastForDate].push(f);
         return acc;
@@ -429,10 +503,7 @@ export function analyzeAccuracy(
             records: dayRecords,
             totalForecastQty,
             totalActualQty,
-            accuracy: avgAccuracy, // No x100 here if the component expects 0-100? Wait, records.accuracy is 0-100.
-            // records.accuracy is 0-100. Average is 0-100.
-            // Previous code did: Math.max(0, accuracy * 100) where accuracy was 0-1.
-            // So we just return avgAccuracy (which is 0-100).
+            accuracy: avgAccuracy,
             matchCount
         };
     }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
@@ -443,9 +514,10 @@ export function analyzeAccuracy(
         summary: {
             totalDays: Object.keys(forecastsByDate).length,
             daysWithData: comparisons.filter(c => c.matchCount > 0).length,
+            skippedDaysCount: skippedDayKeys.size,
             overallAccuracy,
             overallBiasPercent,
-            totalForecasts: forecasts.length,
+            totalForecasts: activeForecasts.length,
             totalWasteQty,
             totalStockoutQty,
             totalWasteCost,

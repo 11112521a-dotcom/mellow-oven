@@ -1,1056 +1,888 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useStore } from '@/src/store';
-import { calculateOptimalProduction, calculateSmartForecast, calculateEcosystemForecast, extractRealSalesFromEvidence } from '@/src/lib/forecasting';
+import {
+  calculateEcosystemForecast,
+  extractRealSalesFromEvidence,
+} from '@/src/lib/forecasting';
 import type { ForecastOutput } from '@/src/lib/forecasting';
 import { forecasterEngine } from '@/src/lib/forecasting/forecasterEngine';
 import {
-    getCalendarFactors,
-    getMonthSeasonality,
-    getUpcomingEvents,
-    ThaiCalendarEvent
-} from '@/src/lib/forecasting/thaiCalendar';
-import {
-    fetchWeatherForecast,
-    getWeatherEmoji,
-    getWeatherFactor,
-    WeatherForecast,
-    WeatherCondition
+  fetchWeatherForecast,
+  type WeatherForecast,
 } from '@/src/lib/forecasting/weatherAPI';
-import { Product, Variant } from '@/types';
-
 import {
-    XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-    BarChart, Bar, Legend, Area, ComposedChart, Line
-} from 'recharts';
-import { Loader2, Calendar, CloudSun, Store, AlertTriangle, TrendingUp, Package, Target, ArrowUpRight, ArrowDownRight, Sparkles, ChevronDown, Brain, Zap, Info, Rocket, ShieldCheck, Eye, ChevronLeft, Trash2 } from 'lucide-react';
+  buildDailyProfitPlan,
+  isMarketSkippedOnDate,
+  resolveScheduledMarketForDate,
+} from '@/src/lib/forecasting/profitPlanBuilder';
 import { analyzeAccuracy } from '@/src/lib/forecasting/accuracyAnalytics';
+import type { Product, Variant } from '@/types';
+import {
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Bar,
+  Legend,
+  Area,
+  ComposedChart,
+} from 'recharts';
+import {
+  Loader2,
+  Calendar,
+  Store,
+  Package,
+  Target,
+  ArrowUpRight,
+  ArrowDownRight,
+  ChevronLeft,
+  ChevronsUpDown,
+  Info,
+  Trash2,
+} from 'lucide-react';
 import { AccuracyDashboard } from './AccuracyDashboard';
 import { MarketScheduler } from './MarketScheduler';
-import { AnimatedSelect } from '@/src/components/ui/AnimatedSelect';
+import { ProductionHeroSummary } from './ProductionHeroSummary';
+import { ProductionMenuGroupCard } from './ProductionMenuGroupCard';
 
 interface ForecastResult {
-    productId: string;
-    productName: string;
-    forecast: ForecastOutput;
-    error?: string;
+  productId: string;
+  productName: string;
+  forecast: ForecastOutput;
+  error?: string;
+}
+
+type PlannerTab = 'plan' | 'accuracy' | 'schedule';
+
+function getTomorrowIsoDate(): string {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const year = tomorrow.getFullYear();
+  const month = String(tomorrow.getMonth() + 1).padStart(2, '0');
+  const day = String(tomorrow.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 export const ProductionPlanner: React.FC = () => {
-    const products = useStore(s => s.products);
-    const markets = useStore(s => s.markets);
-    const marketSchedules = useStore(s => s.marketSchedules);
-    const productSales = useStore(s => s.productSales);
-    const dailyReports = useStore(s => s.dailyReports);
-    const productionForecasts = useStore(s => s.productionForecasts);
-    const dailyInventory = useStore(s => s.dailyInventory);
-    const [activeTab, setActiveTab] = useState<'plan' | 'accuracy' | 'schedule'>('plan');
+  const products = useStore((s) => s.products);
+  const markets = useStore((s) => s.markets);
+  const marketSchedules = useStore((s) => s.marketSchedules);
+  const marketTripLogs = useStore((s) => s.marketTripLogs);
+  const fetchMarketTripLogs = useStore((s) => s.fetchMarketTripLogs);
+  const toggleMarketTripStatus = useStore((s) => s.toggleMarketTripStatus);
+  const productSales = useStore((s) => s.productSales);
+  const productionForecasts = useStore((s) => s.productionForecasts);
+  const dailyInventory = useStore((s) => s.dailyInventory);
 
-    // State for Production Planner
-    const [selectedDate, setSelectedDate] = useState(() => {
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        return tomorrow.toISOString().split('T')[0];
-    });
-    const [selectedWeather, setSelectedWeather] = useState<string>('sunny');
-    const [selectedMarket, setSelectedMarket] = useState<string>(''); // Start empty, will sync with markets
-    const [viewingMarketId, setViewingMarketId] = useState<string | null>(null); // For Accuracy Tab Navigation
-    const [isCalculating, setIsCalculating] = useState(false);
-    const [results, setResults] = useState<ForecastResult[]>([]);
+  const [activeTab, setActiveTab] = useState<PlannerTab>('plan');
+  const [selectedDate, setSelectedDate] = useState<string>(getTomorrowIsoDate);
+  const [selectedWeather, setSelectedWeather] = useState<string>('sunny');
+  const [selectedMarket, setSelectedMarket] = useState<string>('');
+  const [viewingMarketId, setViewingMarketId] = useState<string | null>(null);
 
-    // Smart Mode State
-    const [smartMode, setSmartMode] = useState(true); // Default ON
-    const [smartWeather, setSmartWeather] = useState<WeatherForecast | null>(null);
-    const [upcomingEvents, setUpcomingEvents] = useState<ThaiCalendarEvent[]>([]);
-    const [isFetchingWeather, setIsFetchingWeather] = useState(false);
-    const [showWeatherDetails, setShowWeatherDetails] = useState(false);
+  const [isCalculating, setIsCalculating] = useState(false);
+  const [results, setResults] = useState<ForecastResult[]>([]);
+  const [smartWeather, setSmartWeather] = useState<WeatherForecast | null>(null);
+  const [isFetchingWeather, setIsFetchingWeather] = useState(false);
+  const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
-    const getMarketName = (marketId: string) => {
-        return markets.find(m => m.id === marketId)?.name || marketId;
+  // Track whether user manually picked a market for the currently selected date
+  const userSelectedMarketRef = useRef(false);
+  const forecastRunIdRef = useRef(0);
+
+  // Safely load marketTripLogs on mount
+  useEffect(() => {
+    if (typeof fetchMarketTripLogs === 'function') {
+      void fetchMarketTripLogs();
+    }
+  }, [fetchMarketTripLogs]);
+
+  const activeRegularMarkets = useMemo(
+    () =>
+      markets.filter(
+        (m) => m.isActive !== false && (m.type === 'market' || !m.type)
+      ),
+    [markets]
+  );
+
+  const scheduledMarket = useMemo(
+    () => resolveScheduledMarketForDate(selectedDate, marketSchedules, markets),
+    [selectedDate, marketSchedules, markets]
+  );
+
+  const scheduledMarketName = scheduledMarket?.name ?? null;
+
+  const getMarketName = useCallback(
+    (marketId: string) => {
+      if (!marketId) return 'ทุกตลาด';
+      return markets.find((m) => m.id === marketId)?.name || marketId;
+    },
+    [markets]
+  );
+
+  // Auto-select scheduled market for the selected date; fallback to first active regular market
+  useEffect(() => {
+    if (userSelectedMarketRef.current) return;
+
+    if (scheduledMarket) {
+      setSelectedMarket(scheduledMarket.id);
+    } else if (activeRegularMarkets.length > 0) {
+      setSelectedMarket(activeRegularMarkets[0].id);
+    }
+  }, [selectedDate, scheduledMarket, activeRegularMarkets]);
+
+  const handleDateChange = useCallback((nextDate: string) => {
+    userSelectedMarketRef.current = false;
+    setSelectedDate(nextDate);
+  }, []);
+
+  const handleMarketChange = useCallback((nextMarketId: string) => {
+    userSelectedMarketRef.current = true;
+    setSelectedMarket(nextMarketId);
+  }, []);
+
+  // Non-blocking weather fetch for selected date
+  useEffect(() => {
+    let cancelled = false;
+    setIsFetchingWeather(true);
+
+    const loadWeather = async () => {
+      try {
+        const weather = await fetchWeatherForecast(selectedDate, 'sisaket');
+        if (!cancelled && weather) {
+          setSmartWeather(weather);
+          setSelectedWeather(weather.condition);
+        }
+      } catch (error) {
+        console.warn('Could not fetch weather:', error);
+      } finally {
+        if (!cancelled) {
+          setIsFetchingWeather(false);
+        }
+      }
     };
 
-    // Auto-select active regular market matching marketSchedules for day of week when date changes
-    useEffect(() => {
-        if (selectedDate && marketSchedules && marketSchedules.length > 0) {
-            const dateObj = new Date(selectedDate);
-            const dayOfWeek = dateObj.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
-
-            const activeMarketIds = new Set(
-                markets
-                    .filter(m => m.isActive !== false && (m.type === 'market' || !m.type))
-                    .map(m => m.id)
-            );
-
-            const scheduled = marketSchedules.find(s => 
-                s.dayOfWeek === dayOfWeek && 
-                s.isActive !== false && 
-                activeMarketIds.has(s.marketId)
-            );
-
-            if (scheduled) {
-                setSelectedMarket(scheduled.marketId);
-            }
-        }
-    }, [selectedDate, marketSchedules, markets]);
-
-    // Smart Mode: Auto-fetch weather and calendar events
-    useEffect(() => {
-        if (!smartMode) return;
-
-        // Fetch weather for selected date
-        const fetchSmartWeather = async () => {
-            setIsFetchingWeather(true);
-            try {
-                const weather = await fetchWeatherForecast(selectedDate, 'sisaket');
-                if (weather) {
-                    setSmartWeather(weather);
-                    setSelectedWeather(weather.condition); // Auto-update weather selector
-                }
-            } catch (error) {
-                console.warn('Could not fetch weather:', error);
-            } finally {
-                setIsFetchingWeather(false);
-            }
-        };
-
-        // Load upcoming events
-        const events = getUpcomingEvents(selectedDate, 14);
-        setUpcomingEvents(events);
-
-        fetchSmartWeather();
-    }, [smartMode, selectedDate]);
-
-    // Smart calendar factors
-    const calendarFactors = useMemo(() => {
-        return getCalendarFactors(selectedDate);
-    }, [selectedDate]);
-
-    const monthSeasonality = useMemo(() => {
-        return getMonthSeasonality(selectedDate);
-    }, [selectedDate]);
-
-
-
-    // Accuracy Calculations - ULTRA VERSION
-    const accuracyAnalysis = useMemo(() => {
-        if (activeTab !== 'accuracy') return null;
-        return analyzeAccuracy(productionForecasts as any, productSales, products, dailyInventory, markets);
-    }, [activeTab, productionForecasts, productSales, products, dailyInventory, markets]);
-
-    const viewingMarketAnalysis = useMemo(() => {
-        if (!viewingMarketId || !accuracyAnalysis) return null;
-        // Filter forecasts for the selected market
-        const filteredForecasts = productionForecasts.filter(f => f.marketId === viewingMarketId);
-        return analyzeAccuracy(filteredForecasts as any, productSales, products, dailyInventory, markets);
-    }, [viewingMarketId, accuracyAnalysis, productionForecasts, productSales, products, dailyInventory, markets]);
-
-    // Auto-Calculate Logic
-    const calculateForecasts = useCallback(async () => {
-        if (products.length === 0) return;
-
-        setIsCalculating(true);
-        // Small delay to prevent UI flickering on fast inputs and allow loading state to show
-        await new Promise(resolve => setTimeout(resolve, 300));
-
-        const { productSales, markets } = useStore.getState();
-
-        // 🛡️ กรองยอดขายย้อนหลัง เฉพาะตลาดนัดเท่านั้น (ไม่ดึงยอดขายจากฝากขาย/ส่งสาขา เข้ามาทำนาย AI 100%)
-        const consignmentMarketIds = new Set(
-            markets.filter(m => m.type === 'consignment').map(m => m.id)
-        );
-        const rawRegularMarketSales = productSales.filter(s => 
-            !s.marketId || !consignmentMarketIds.has(s.marketId)
-        );
-
-        // 🎯 Real Evidence Extractor: ดึงเฉพาะยอดขายจริงที่มีหลักฐาน (บิลฝากขาย/ใบเสร็จ POS/ออเดอร์พิเศษ) สำหรับวันที่ไม่ได้กรอกย้อนหลัง (ไม่มีการเดามั่วเด็ดขาด!)
-        const regularMarketSales = extractRealSalesFromEvidence(rawRegularMarketSales, products, markets);
-
-        // แสดงสินค้าที่ active ทั้งหมด
-        const filteredProducts = products.filter(p => p.isActive !== false);
-
-        const forecastItems: { id: string, name: string, product: Product, variant?: Variant }[] = [];
-        filteredProducts.forEach(p => {
-            if (p.variants && p.variants.length > 0) {
-                p.variants.forEach(v => {
-                    forecastItems.push({ id: v.id, name: `${p.name} - ${v.name}`, product: p, variant: v });
-                });
-            } else {
-                forecastItems.push({ id: p.id, name: p.name, product: p });
-            }
-        });
-
-        const inputsToProcess = forecastItems.map(item => {
-            if (smartMode) {
-                return {
-                    product: item.variant ? { ...item.product, price: item.variant.price, cost: item.variant.cost } : item.product,
-                    productId: item.product.id,
-                    variantId: item.variant?.id,
-                    marketId: selectedMarket,
-                    marketName: getMarketName(selectedMarket),
-                    targetDate: selectedDate,
-                    productSales: regularMarketSales,
-                    historicalForecasts: productionForecasts as any,
-                    autoFetchWeather: false,
-                    weatherCondition: selectedWeather as any
-                };
-            } else {
-                return {
-                    productId: item.product.id,
-                    variantId: item.variant?.id,
-                    marketId: selectedMarket,
-                    marketName: getMarketName(selectedMarket),
-                    weatherForecast: selectedWeather as any,
-                    product: item.variant ? { ...item.product, price: item.variant.price, cost: item.variant.cost } : item.product,
-                    productSales: regularMarketSales,
-                    targetDate: selectedDate
-                };
-            }
-        });
-
-        try {
-            const resultsFromWorker = await forecasterEngine.calculateBatchForecasts(inputsToProcess, smartMode);
-            setResults(resultsFromWorker as any);
-        } catch (error) {
-            console.warn('Worker calculation failed, executing fallback calculation on main thread:', error);
-            try {
-                const fallbackResults = await Promise.all(inputsToProcess.map(async (input, idx) => {
-                    const item = forecastItems[idx];
-                    let forecast;
-                    if (smartMode) {
-                        forecast = await calculateEcosystemForecast(input);
-                    } else {
-                        forecast = await calculateOptimalProduction(input as any);
-                    }
-                    return {
-                        productId: item.id,
-                        productName: item.name,
-                        forecast
-                    };
-                }));
-                setResults(fallbackResults);
-            } catch (fallbackError) {
-                console.error('Fallback calculation failed:', fallbackError);
-                setResults(forecastItems.map(item => ({
-                    productId: item.id,
-                    productName: item.name,
-                    forecast: {} as ForecastOutput,
-                    error: 'Calculation failed'
-                })));
-            }
-        }
-
-        setIsCalculating(false);
-    }, [products, selectedMarket, selectedWeather, selectedDate, smartMode, productionForecasts, productSales]); // Added dependencies
-
-    // Trigger calculation on input change
-    useEffect(() => {
-        calculateForecasts();
-    }, [calculateForecasts]);
-
-
-
-
-    const weatherOptions = [
-        { value: 'sunny', label: '☀️ แดดจัด (Sunny)' },
-        { value: 'cloudy', label: '☁️ เมฆมาก (Cloudy)' },
-        { value: 'rain', label: '🌧️ ฝนตก (Rain)' },
-        { value: 'storm', label: '⛈️ พายุ (Storm)' },
-        { value: 'wind', label: '💨 ลมแรง (Windy)' },
-        { value: 'cold', label: '❄️ หนาว (Cold)' }
-    ];
-
-    const totalProfit = results
-        .filter(r => !r.error && r.forecast && !r.forecast.noData)
-        .reduce((sum, r) => {
-            // Calculate profit from optimal quantity × profit margin
-            const product = products.find(p => p.id === r.productId || p.variants?.some(v => v.id === r.productId));
-            const variant = product?.variants?.find(v => v.id === r.productId);
-            const price = variant?.price || product?.price || 0;
-            const cost = variant?.cost || product?.cost || 0;
-            const margin = price - cost;
-            return sum + (r.forecast.optimalQuantity * margin);
-        }, 0);
-
-    return (
-        <div className="space-y-6">
-            {/* Header with Tabs */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                    <h2 className="text-2xl font-bold text-cafe-900 tracking-tight flex items-center gap-2">
-                        <span>Production Planner</span>
-                    </h2>
-                    <p className="text-sm text-cafe-600 font-medium mt-0.5">
-                        วางแผนการผลิตอัจฉริยะ <span className="text-cafe-400 font-normal">| Manage your bakery efficiently.</span>
-                    </p>
-                </div>
-
-                <div className="flex bg-cafe-100 p-1 rounded-lg self-start md:self-auto overflow-x-auto">
-                    <button
-                        onClick={() => setActiveTab('plan')}
-                        className={`px-4 py-2 rounded-md text-sm font-semibold transition-all whitespace-nowrap ${activeTab === 'plan' ? 'bg-white text-cafe-800 shadow-sm' : 'text-cafe-500 hover:text-cafe-800'}`}
-                    >
-                        📅 แผนการผลิต
-                    </button>
-
-                    <button
-                        onClick={() => setActiveTab('accuracy')}
-                        className={`px-4 py-2 rounded-md text-sm font-semibold transition-all whitespace-nowrap ${activeTab === 'accuracy' ? 'bg-white text-cafe-800 shadow-sm' : 'text-cafe-500 hover:text-cafe-800'}`}
-                    >
-                        🎯 ความแม่นยำ
-                    </button>
-
-                    <button
-                        onClick={() => setActiveTab('schedule')}
-                        className={`px-4 py-2 rounded-md text-sm font-semibold transition-all whitespace-nowrap ${activeTab === 'schedule' ? 'bg-white text-cafe-800 shadow-sm' : 'text-cafe-500 hover:text-cafe-800'}`}
-                    >
-                        📍 ตารางตลาด
-                    </button>
-                </div>
-            </div>
-
-            {activeTab === 'schedule' && (
-                <MarketScheduler />
-            )}
-
-            {activeTab === 'plan' ? (
-                <div className="space-y-6">
-                    {/* Controls Bar */}
-                    <div className="bg-white p-4 rounded-2xl border border-cafe-200 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between sticky top-[72px] md:top-4 z-30">
-                        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-                            {/* Date Picker */}
-                            <div className="relative bg-cafe-50 border border-cafe-200 rounded-xl px-4 py-2.5 flex items-center gap-2 shadow-sm transition-all hover:bg-cafe-100/50">
-                                <Calendar size={18} className="text-cafe-500 shrink-0" />
-                                <input
-                                    type="date"
-                                    value={selectedDate}
-                                    onChange={(e) => setSelectedDate(e.target.value)}
-                                    className="bg-transparent border-none text-cafe-900 font-semibold text-sm focus:ring-0 cursor-pointer outline-none"
-                                />
-                            </div>
-
-                            {/* Weather Selector - AnimatedSelect */}
-                            <div className="w-52">
-                                <AnimatedSelect
-                                    value={selectedWeather}
-                                    onChange={setSelectedWeather}
-                                    options={weatherOptions.map(opt => ({
-                                        value: opt.value,
-                                        label: opt.label
-                                    }))}
-                                    icon={CloudSun}
-                                    placeholder="เลือกสภาพอากาศ"
-                                />
-                            </div>
-
-                            {/* Market Selector - AnimatedSelect */}
-                            <div className="w-56">
-                                <AnimatedSelect
-                                    value={selectedMarket}
-                                    onChange={setSelectedMarket}
-                                    options={[
-                                        { value: '', label: '🌐 ทุกตลาด (รวมทั้งหมด)' },
-                                        ...markets
-                                            .filter(m => m.isActive !== false && (m.type === 'market' || !m.type))
-                                            .map(market => ({ value: market.id, label: market.name }))
-                                    ]}
-                                    icon={Store}
-                                    placeholder="🌐 ทุกตลาด (รวมทั้งหมด)"
-                                />
-                            </div>
-
-                            {/* Smart Mode Toggle */}
-                            <button
-                                onClick={() => setSmartMode(!smartMode)}
-                                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all active:scale-95 ${smartMode
-                                    ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow-md shadow-purple-200'
-                                    : 'bg-cafe-100 text-cafe-600 hover:bg-cafe-200'
-                                    }`}
-                            >
-                                <Brain size={18} className={smartMode ? 'animate-pulse' : ''} />
-                                <span className="hidden md:inline">Smart Mode</span>
-                                {smartMode && isFetchingWeather && <Loader2 size={14} className="animate-spin" />}
-                            </button>
-                        </div>
-
-                        <div className="flex items-center gap-4 w-full md:w-auto justify-between md:justify-end">
-                            <div className="text-right hidden md:block">
-                                <p className="text-xs text-cafe-500">กำไรคาดการณ์</p>
-                                <p className="text-lg font-bold text-green-600">฿{totalProfit.toLocaleString()}</p>
-                            </div>
-                        </div>
-                    </div>
-
-
-
-
-
-                    {/* AI Insight Panel - How AI Calculates */}
-                    {results.length > 0 && !isCalculating && (
-                        <div className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 p-[2px] rounded-2xl animate-gradient-shift">
-                            <div className="bg-white/95 backdrop-blur-sm rounded-2xl p-5">
-                                <div className="flex items-center gap-3 mb-4">
-                                    <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center">
-                                        <span className="text-white text-xl">🧠</span>
-                                    </div>
-                                    <div>
-                                        <h3 className="font-bold text-transparent bg-clip-text bg-gradient-to-r from-red-600 via-orange-500 to-amber-500 animate-pulse">SMART BRAIN 5.0 (GOD TIER) 🧠⚡</h3>
-                                        <div className="flex flex-wrap gap-2 text-[10px] text-gray-500 mt-0.5">
-                                            <span className="bg-red-50 text-red-600 px-1.5 py-0.5 rounded font-bold">Adaptive Gain</span>
-                                            <span className="bg-orange-50 text-orange-600 px-1.5 py-0.5 rounded font-bold">Exponential Bias</span>
-                                            <span className="bg-amber-50 text-amber-600 px-1.5 py-0.5 rounded font-bold">Micro-Patterns</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                                    <div className="bg-blue-50 rounded-xl p-3 text-center">
-                                        <p className="text-xs text-blue-600 mb-1">📅 {new Date(selectedDate).toLocaleDateString('th-TH', { weekday: 'short' })}</p>
-                                        <p className="text-xl font-bold text-blue-700">
-                                            {results[0]?.forecast.sameDayDataPoints || 0} <span className="text-sm font-normal">วัน</span>
-                                        </p>
-                                        <p className="text-[10px] text-blue-400 mt-1">
-                                            (ทั้งหมด {results[0]?.forecast.dataPoints || 0} วัน)
-                                        </p>
-                                    </div>
-                                    <div className="bg-orange-50 rounded-xl p-3 text-center">
-                                        <p className="text-xs text-orange-600 mb-1">🔍 Outliers กรองออก</p>
-                                        <p className="text-xl font-bold text-orange-700">
-                                            {results[0]?.forecast.outliersRemoved || 0} <span className="text-sm font-normal">รายการ</span>
-                                        </p>
-                                    </div>
-                                    <div className="bg-purple-50 rounded-xl p-3 text-center">
-                                        <p className="text-xs text-purple-600 mb-1">🌤️ Weather Factor</p>
-                                        <p className="text-xl font-bold text-purple-700">
-                                            {selectedWeather === 'sunny' ? '☀️ 100%' :
-                                                selectedWeather === 'cloudy' ? '☁️ ~90%' :
-                                                    selectedWeather === 'rain' ? '🌧️ ~60%' : '⛈️ ~5%'}
-                                        </p>
-                                    </div>
-                                    <div className="bg-green-50 rounded-xl p-3 text-center">
-                                        <p className="text-xs text-green-600 mb-1">💰 Payday Boost</p>
-                                        <p className="text-xl font-bold text-green-700">
-                                            {new Date(selectedDate).getDate() >= 25 || new Date(selectedDate).getDate() <= 5 ? '+20%' : 'ปกติ'}
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <div className="mt-4 p-3 bg-gray-50 rounded-xl text-xs text-gray-600">
-                                    <p className="flex items-start gap-2">
-                                        <span className="text-purple-500 mt-0.5">💡</span>
-                                        <span>
-                                            <strong>ระบบประมวลผล 5.0:</strong>
-                                            <ul className="list-disc pl-4 mt-1 space-y-1 text-gray-500 font-normal">
-                                                <li><strong>Exponential Bias:</strong> จับผิดตัวเองแบบ Real-time (React ไวขึ้น 300%)</li>
-                                                <li><strong>Adaptive Gain:</strong> ยิ่งผิดบ่อย ยิ่งเร่งแก้อัตโนมัติ (Gain Boost)</li>
-                                                <li><strong>Micro-Patterns:</strong> ตาทิพย์เห็นสิ่งที่คนไม่เห็น (Mid-Month Cycle, Rain+Weekend Synergy)</li>
-                                                <li><strong>Economic Core:</strong> ใช้ Newsvendor Model + Auto-Seasonality คำนวณจุดคุ้มทุนสูงสุด</li>
-                                            </ul>
-                                        </span>
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Smart Mode Insights Panel */}
-                    {smartMode && !isCalculating && (
-                        <div className="bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 p-[2px] rounded-2xl">
-                            <div className="bg-white/95 backdrop-blur-sm rounded-2xl p-5">
-                                <div className="flex items-center gap-3 mb-4">
-                                    <div className="w-10 h-10 bg-gradient-to-br from-emerald-500 to-teal-600 rounded-xl flex items-center justify-center">
-                                        <Zap className="text-white" size={22} />
-                                    </div>
-                                    <div className="flex-1">
-                                        <h3 className="font-bold text-gray-800">🧠 Smart Mode Active</h3>
-                                        <p className="text-xs text-gray-500">ปรับอัตโนมัติตามอากาศจริง + ปฏิทินไทย + ฤดูกาล</p>
-                                    </div>
-                                </div>
-                                {/* Detailed Factor Breakdown */}
-                                <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
-                                    {/* 1. Day Factor */}
-                                    <div className="bg-indigo-50 rounded-xl p-3 border border-indigo-100">
-                                        <p className="text-xs text-indigo-600 mb-1 font-semibold">📅 วัน{new Date(selectedDate).toLocaleDateString('th-TH', { weekday: 'long' })}</p>
-                                        <p className="text-xl font-bold text-indigo-700">x1.00</p>
-                                        <p className="text-[10px] text-indigo-400">Baseline Multiplier</p>
-                                    </div>
-
-                                    {/* 2. Weather Factor */}
-                                    <div 
-                                        className={`group relative rounded-xl p-3 border transition-all duration-300 ${
-                                            smartWeather 
-                                                ? 'bg-sky-50 hover:bg-sky-100 border-sky-100 hover:border-sky-200' 
-                                                : 'bg-gray-50 border-gray-100'
-                                        }`}
-                                    >
-                                        <p className="text-xs text-gray-600 mb-1 font-semibold flex items-center justify-between gap-1">
-                                            <span className="flex items-center gap-1">
-                                                {smartWeather ? getWeatherEmoji(smartWeather.condition) : <CloudSun size={12} />}
-                                                สภาพอากาศ
-                                            </span>
-                                            {smartWeather && (
-                                                <button 
-                                                    onClick={() => setShowWeatherDetails(!showWeatherDetails)}
-                                                    className="text-[9px] bg-sky-200 hover:bg-sky-300 text-sky-800 px-1 rounded font-medium flex items-center gap-0.5 transition-colors"
-                                                >
-                                                    โหวต {smartWeather.consensusAgreement}%
-                                                    <ChevronDown size={8} className={`transform transition-transform ${showWeatherDetails ? 'rotate-180' : ''}`} />
-                                                </button>
-                                            )}
-                                        </p>
-                                        <p className={`text-xl font-bold ${smartWeather ? 'text-sky-700' : 'text-gray-400'}`}>
-                                            {smartWeather
-                                                ? `x${getWeatherFactor(selectedWeather as any).toFixed(2)}`
-                                                : '-'}
-                                        </p>
-                                        <p className="text-[10px] text-gray-400 truncate flex items-center justify-between">
-                                            <span>{smartWeather ? smartWeather.description : 'รอข้อมูล...'}</span>
-                                            {smartWeather && (
-                                                <button 
-                                                    onClick={() => setShowWeatherDetails(!showWeatherDetails)}
-                                                    className="text-[9px] text-sky-500 hover:text-sky-700 underline font-medium"
-                                                >
-                                                    รายละเอียด
-                                                </button>
-                                            )}
-                                        </p>
-
-                                        {/* Dropdown breakdown */}
-                                        {smartWeather && showWeatherDetails && (
-                                            <div className="absolute left-0 right-0 top-full mt-2 z-30 bg-white border border-sky-100 rounded-xl p-3 shadow-xl max-h-60 overflow-y-auto">
-                                                <p className="text-xs font-bold text-sky-950 mb-2 border-b border-sky-50 pb-1 flex items-center justify-between">
-                                                    <span>📊 แหล่งข้อมูลสภาพอากาศ</span>
-                                                    <span className="text-[9px] text-sky-600 font-normal">ความเห็นพ้อง {smartWeather.consensusAgreement}%</span>
-                                                </p>
-                                                <div className="space-y-1.5">
-                                                    {smartWeather.sources?.map((src: { sourceName: string; condition: string; temperature: number; precipitation: number; humidity: number; description: string }, idx: number) => (
-                                                        <div key={idx} className="flex flex-col text-[10px] bg-slate-50/70 p-1.5 rounded border border-slate-100">
-                                                            <div className="flex justify-between items-center font-medium text-slate-700">
-                                                                <span>{src.sourceName}</span>
-                                                                <span>{getWeatherEmoji(src.condition as WeatherCondition)} {src.condition.toUpperCase()}</span>
-                                                            </div>
-                                                            <div className="flex justify-between text-slate-400 mt-0.5 text-[9px]">
-                                                                <span>🌡️ {src.temperature}°C</span>
-                                                                <span>🌧️ {src.precipitation} มม. (RH {src.humidity}%)</span>
-                                                            </div>
-                                                            <span className="text-[9px] text-slate-500 italic mt-0.5 truncate">{src.description}</span>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                                <div className="mt-2 text-[9px] text-sky-700 bg-sky-50 p-2 rounded leading-relaxed border border-sky-100/50">
-                                                    <strong>มติมติสถิติ (Consensus):</strong> อุณหภูมิเฉลี่ย {smartWeather.temperature}°C, ปริมาณฝนเฉลี่ย {smartWeather.precipitation} มม., ความชื้นเฉลี่ย {smartWeather.humidity}%
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* 3. Payday Factor */}
-                                    <div className={`rounded-xl p-3 border ${calendarFactors.isPayday ? 'bg-emerald-50 border-emerald-100' : 'bg-gray-50 border-gray-100'}`}>
-                                        <p className="text-xs text-gray-600 mb-1 font-semibold flex items-center gap-1">
-                                            💰 Payday Effect
-                                        </p>
-                                        <p className={`text-xl font-bold ${calendarFactors.isPayday ? 'text-emerald-700' : 'text-gray-400'}`}>
-                                            {calendarFactors.isPayday ? 'x1.20' : 'x1.00'}
-                                        </p>
-                                        <p className="text-[10px] text-gray-400">
-                                            {calendarFactors.isPayday ? 'ช่วงเงินเดือนออก (+20%)' : 'ช่วงปกติ'}
-                                        </p>
-                                    </div>
-
-                                    {/* 4. Seasonality/Event */}
-                                    <div className={`rounded-xl p-3 border ${monthSeasonality.factor !== 1 || calendarFactors.event ? 'bg-rose-50 border-rose-100' : 'bg-gray-50 border-gray-100'}`}>
-                                        <p className="text-xs text-gray-600 mb-1 font-semibold flex items-center gap-1">
-                                            🎉 เทศกาล/ฤดู
-                                        </p>
-                                        <p className={`text-xl font-bold ${monthSeasonality.factor !== 1 || calendarFactors.event ? 'text-rose-700' : 'text-gray-400'}`}>
-                                            x{((calendarFactors.event?.demandFactor || 1) * monthSeasonality.factor).toFixed(2)}
-                                        </p>
-                                        <p className="text-[10px] text-gray-400 truncate">
-                                            {calendarFactors.event?.name || monthSeasonality.description}
-                                        </p>
-                                    </div>
-                                </div>
-
-                                {/* Total Multiplier Badge */}
-                                <div className="mt-3 flex justify-center">
-                                    <div className="bg-gray-900 text-white px-4 py-1.5 rounded-full text-xs font-medium flex items-center gap-2 shadow-lg">
-                                        <span>⚡ Total Impact:</span>
-                                        <span className="text-yellow-400 font-bold text-sm">
-                                            x{(
-                                                1.0 *
-                                                getWeatherFactor(selectedWeather as any) *
-                                                (calendarFactors.isPayday ? 1.2 : 1.0) *
-                                                ((calendarFactors.event?.demandFactor || 1) * monthSeasonality.factor)
-                                            ).toFixed(2)}
-                                        </span>
-                                        <span className="text-gray-400">(Day × Weather × Payday × Event)</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Results Grid - Premium Cards */}
-                    {isCalculating ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-pulse">
-                            {[1, 2, 3, 4, 5, 6].map(i => (
-                                <div key={i} className="h-48 bg-gradient-to-br from-gray-100 to-gray-200 rounded-2xl"></div>
-                            ))}
-                        </div>
-                    ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                            {results.map((result) => (
-                                <div
-                                    key={result.productId}
-                                    className={`group relative overflow-hidden rounded-2xl border-2 transition-all duration-300 hover:shadow-xl hover:-translate-y-1 ${result.error
-                                        ? 'border-red-200 bg-gradient-to-br from-red-50 to-orange-50'
-                                        : 'border-cafe-100 bg-gradient-to-br from-white to-cafe-50 hover:border-cafe-300'
-                                        }`}
-                                >
-                                    {/* NEW: Minimal Premium Card Design */}
-                                    <div className="p-5">
-                                        {/* Header Row */}
-                                        <div className="flex justify-between items-start mb-4">
-                                            <div className="flex-1">
-                                                <h3 className={`font-bold text-lg ${result.error ? 'text-red-600' : 'text-gray-800'}`}>
-                                                    {result.productName}
-                                                </h3>
-                                                {!result.error && !result.forecast.noData && (<>
-                                                    <div className="flex flex-wrap items-center gap-2 mt-1">
-                                                        {/* Confidence Badge with explanation */}
-                                                        <span className={`text-xs px-2 py-0.5 rounded-full ${result.forecast.confidenceLevel === 'high' ? 'bg-emerald-100 text-emerald-700' :
-                                                            result.forecast.confidenceLevel === 'medium' ? 'bg-amber-100 text-amber-700' :
-                                                                result.forecast.confidenceLevel === 'none' ? 'bg-gray-100 text-gray-500' :
-                                                                    'bg-red-100 text-red-600'
-                                                            }`}>
-                                                            {result.forecast.confidenceLevel === 'high'
-                                                                ? `🎯 แม่นยำ (${result.forecast.sameDayDataPoints}+ วันเดียวกัน)`
-                                                                : result.forecast.confidenceLevel === 'medium'
-                                                                    ? `📊 ปานกลาง (ข้อมูล ${result.forecast.dataPoints} วัน)`
-                                                                    : result.forecast.confidenceLevel === 'none'
-                                                                        ? '❓ ไม่มีข้อมูล'
-                                                                        : `⚠️ ต่ำ (ข้อมูลน้อย)`}
-                                                        </span>
-                                                        {/* Day count in full text */}
-                                                        {result.forecast.sameDayDataPoints > 0 && (
-                                                            <span className="text-xs text-gray-400">
-                                                                อ้างอิง {result.forecast.sameDayDataPoints} {new Date(selectedDate).toLocaleDateString('th-TH', { weekday: 'long' })}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {/* Badge Container */}
-                                                    {/* Badge Container */}
-                                                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                                        {/* 📐 Model Badge (New) */}
-                                                        <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200 font-medium">
-                                                            <Brain size={10} />
-                                                            {result.forecast.distributionType === 'negativeBinomial' ? 'Neg. Binomial' : 'Poisson Dist.'}
-                                                        </span>
-
-                                                        {/* 🚀 Momentum Badge */}
-                                                        {(() => {
-                                                            const momentum = (result.forecast as any).momentumTrend || 0;
-                                                            if (!momentum || Math.abs(momentum) <= 0.15) return null;
-                                                            return (
-                                                                <span className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium ${momentum > 0 ? 'bg-purple-100 text-purple-700 border border-purple-200' : 'bg-red-100 text-red-700 border border-red-200'}`}>
-                                                                    <Rocket size={10} className={momentum < 0 ? 'rotate-180' : ''} />
-                                                                    Momentum
-                                                                </span>
-                                                            );
-                                                        })()}
-
-                                                        {/* 🛡️ Volatility Badge */}
-                                                        {(result.forecast as { isHighVolatility?: boolean }).isHighVolatility && (
-                                                            <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-orange-100 text-orange-700 border border-orange-200 font-medium">
-                                                                <ShieldCheck size={10} />
-                                                                Volatility Shield
-                                                            </span>
-                                                        )}
-
-                                                        {/* 👁️ Uncensored Demand Badge */}
-                                                        {(result.forecast as { patternAdjustments?: { source: string }[] }).patternAdjustments?.some(a => a.source.includes('Bias') || a.source.includes('กู้คืน')) && (
-                                                            <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200 font-medium">
-                                                                <Eye size={10} />
-                                                                Uncensored
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </>)}
-                                            </div>
-
-                                            {/* Big Number */}
-                                            {!result.error && !result.forecast.noData && (
-                                                <div className="text-right">
-                                                    <p className="text-4xl font-black text-cafe-700">{result.forecast.optimalQuantity}</p>
-                                                    <p className="text-xs text-gray-400">ชิ้น</p>
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        {/* Content based on state */}
-                                        {result.error ? (
-                                            <div className="flex items-center gap-2 text-red-500 text-sm p-3 bg-red-50 rounded-xl">
-                                                <AlertTriangle size={16} />
-                                                <span>{result.error}</span>
-                                            </div>
-                                        ) : result.forecast.noData ? (
-                                            <div className="text-center py-6">
-                                                <Package size={32} className="mx-auto text-gray-300 mb-2" />
-                                                <p className="text-gray-400 text-sm">ยังไม่มีข้อมูลการขาย</p>
-                                                <p className="text-xs text-gray-300 mt-1">บันทึกยอดขายก่อนเพื่อให้ AI วิเคราะห์</p>
-                                            </div>
-                                        ) : (
-                                            <>
-                                                {/* Stats Row - 2 columns only */}
-                                                <div className="grid grid-cols-2 gap-3 mb-4">
-                                                    <div className="text-center p-3 bg-gradient-to-br from-rose-50 to-pink-50 rounded-xl">
-                                                        <p className="text-2xl font-bold text-rose-500">{isNaN((result.forecast as Record<string, any>).stockoutProbability) ? '0' : (((result.forecast as Record<string, any>).stockoutProbability || 0) * 100).toFixed(0)}%</p>
-                                                        <p className="text-xs text-rose-400">ขาด</p>
-                                                    </div>
-                                                    <div className="text-center p-3 bg-gradient-to-br from-amber-50 to-orange-50 rounded-xl">
-                                                        <p className="text-2xl font-bold text-amber-500">{isNaN((result.forecast as Record<string, any>).wasteProbability) ? '0' : (((result.forecast as Record<string, any>).wasteProbability || 0) * 100).toFixed(0)}%</p>
-                                                        <p className="text-xs text-amber-400">เหลือ</p>
-                                                    </div>
-                                                </div>
-
-                                                {/* Range Indicator */}
-                                                <div className="flex items-center justify-between text-xs text-gray-400 mb-3">
-                                                    <span>ช่วง: {result.forecast.predictionInterval.lower} - {result.forecast.predictionInterval.upper}</span>
-                                                    <span className="px-2 py-0.5 bg-gray-100 rounded text-gray-500">
-                                                        {result.forecast.distributionType === 'poisson' ? 'Poisson' : 'NB'}
-                                                    </span>
-                                                </div>
-
-                                                {/* Expandable Details */}
-                                                <details className="group">
-                                                    <summary className="cursor-pointer text-xs text-cafe-400 hover:text-cafe-600 flex items-center gap-1">
-                                                        <ChevronDown size={12} className="group-open:rotate-180 transition-transform" />
-                                                        📊 วิธีคิด
-                                                    </summary>
-                                                    <div className="mt-2 pt-2 border-t border-gray-100 text-xs text-gray-600 space-y-2">
-                                                        {smartMode && (result.forecast as Record<string, any>).explanation ? (
-                                                            <div className="p-2.5 bg-purple-50/70 rounded-xl space-y-1.5 border border-purple-100">
-                                                                <p className="font-bold text-purple-950 mb-1 flex items-center gap-1">
-                                                                    <Brain size={12} className="text-purple-600 animate-pulse" /> 
-                                                                    การวิเคราะห์ AI (Smart Mode):
-                                                                </p>
-                                                                {(result.forecast as unknown as { explanation: string[] }).explanation.map((exp: string, idx: number) => (
-                                                                    <div key={idx} className="flex items-start gap-1.5 text-[10px] text-purple-900 font-medium">
-                                                                        <span className="text-purple-500">•</span>
-                                                                        <span>{exp}</span>
-                                                                    </div>
-                                                                ))}
-                                                                <div className="text-center text-[9px] text-purple-400 pt-1 border-t border-purple-100/50 mt-1">
-                                                                    โมเดล: {result.forecast.distributionType === 'poisson' ? 'Poisson' : 'Negative Binomial'} | ช่วง: {result.forecast.predictionInterval.lower}-{result.forecast.predictionInterval.upper}
-                                                                </div>
-                                                            </div>
-                                                        ) : (
-                                                            <>
-                                                                {/* Step 1: Baseline */}
-                                                                <div className="p-2 bg-blue-50 rounded-lg">
-                                                                    <div className="flex justify-between items-center">
-                                                                        <span className="font-medium text-blue-700">1️⃣ ค่าเฉลี่ยยอดขาย</span>
-                                                                        <span className="font-bold text-blue-800">{result.forecast.baselineForecast.toFixed(1)} ชิ้น</span>
-                                                                    </div>
-                                                                    <p className="text-[10px] text-blue-500 mt-1">
-                                                                        = เฉลี่ยจาก {result.forecast.sameDayDataPoints > 0 ? `${result.forecast.sameDayDataPoints} วันเดียวกัน` : `${result.forecast.dataPoints} วัน`}
-                                                                    </p>
-                                                                </div>
-
-                                                                {/* Step 2: Weather */}
-                                                                <div className="p-2 bg-purple-50 rounded-lg">
-                                                                    <div className="flex justify-between items-center">
-                                                                        <span className="font-medium text-purple-700">2️⃣ ปรับสภาพอากาศ</span>
-                                                                        <span className="font-bold text-purple-800">{result.forecast.weatherAdjustedForecast.toFixed(1)} ชิ้น</span>
-                                                                    </div>
-                                                                    <p className="text-[10px] text-purple-500 mt-1">
-                                                                        = {result.forecast.baselineForecast.toFixed(1)} × {(result.forecast.weatherAdjustedForecast / result.forecast.baselineForecast * 100).toFixed(0)}% (ตามสภาพอากาศ)
-                                                                    </p>
-                                                                </div>
-
-                                                                {/* Step 3: Lambda & Payday */}
-                                                                <div className="p-2 bg-amber-50 rounded-lg">
-                                                                    <div className="flex justify-between items-center">
-                                                                        <span className="font-medium text-amber-700">3️⃣ ค่าเฉลี่ยสุดท้าย (λ)</span>
-                                                                        <span className="font-bold text-amber-800">{result.forecast.lambda.toFixed(1)} ชิ้น</span>
-                                                                    </div>
-                                                                    <p className="text-[10px] text-amber-500 mt-1">
-                                                                        = รวม Payday Boost (ถ้าใกล้สิ้นเดือน +20%)
-                                                                    </p>
-                                                                </div>
-
-                                                                {/* Step 4: Newsvendor */}
-                                                                <div className="p-2 bg-emerald-50 rounded-lg">
-                                                                    <div className="flex justify-between items-center">
-                                                                        <span className="font-medium text-emerald-700">4️⃣ จำนวนที่เหมาะสม</span>
-                                                                        <span className="font-bold text-emerald-800">{result.forecast.optimalQuantity} ชิ้น</span>
-                                                                    </div>
-                                                                    <p className="text-[10px] text-emerald-500 mt-1">
-                                                                        = Newsvendor Model @ {(result.forecast.serviceLevelTarget * 100).toFixed(0)}% Service Level
-                                                                    </p>
-                                                                    <p className="text-[10px] text-emerald-400">
-                                                                        (เลือกจำนวนที่ลดโอกาสขาดสินค้าให้น้อยที่สุด)
-                                                                    </p>
-                                                                </div>
-
-                                                                {/* Summary */}
-                                                                <div className="text-center text-[10px] text-gray-400 pt-1 border-t border-gray-100">
-                                                                    Distribution: {result.forecast.distributionType === 'poisson' ? 'Poisson' : 'Negative Binomial'} | ช่วง: {result.forecast.predictionInterval.lower}-{result.forecast.predictionInterval.upper}
-                                                                </div>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                                </details>
-                                            </>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-
-                    {results.length === 0 && !isCalculating && products.length > 0 && (
-                        <div className="text-center py-12 text-cafe-400 bg-cafe-50 rounded-xl border-2 border-dashed border-cafe-200">
-                            <Package size={48} className="mx-auto mb-4 opacity-50" />
-                            <p>ไม่มีรายการเมนูให้คำนวณ</p>
-                        </div>
-                    )}
-                </div>
-            ) : (
-                // Accuracy Tab Content - ULTRA VERSION
-                <div className="space-y-6 animate-in fade-in">
-
-                    {viewingMarketId ? (
-                        // Market Detail View
-                        <div className="space-y-4">
-                            <button
-                                onClick={() => setViewingMarketId(null)}
-                                className="flex items-center gap-2 text-cafe-600 hover:text-cafe-900 bg-white px-4 py-2 rounded-lg shadow-sm border border-cafe-200 transition-all hover:bg-cafe-50"
-                            >
-                                <ChevronLeft size={20} />
-                                <span className="font-bold">กลับไปหน้าภาพรวม</span>
-                            </button>
-
-                            {viewingMarketAnalysis ? (
-                                <AccuracyDashboard data={viewingMarketAnalysis} />
-                            ) : (
-                                <div className="text-center py-12">
-                                    <Loader2 className="animate-spin mx-auto text-cafe-400" size={32} />
-                                    <p className="mt-2 text-cafe-500">กำลังวิเคราะห์ข้อมูล...</p>
-                                </div>
-                            )}
-                        </div>
-                    ) : (
-                        /* Market Grid View (Command Center) */
-                        <div className="space-y-6">
-
-                            {/* 🎯 Global Accuracy Scoreboard (Overall Trend) - Moved to Top */}
-                            {accuracyAnalysis && accuracyAnalysis.dailyTrend.length > 0 && (
-                                <div className="bg-white border border-cafe-200 rounded-3xl p-8 shadow-sm">
-                                    <div className="flex items-center justify-between mb-8">
-                                        <div>
-                                            <h2 className="text-2xl font-bold text-cafe-900 flex items-center gap-3">
-                                                <div className="p-3 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl text-white shadow-lg shadow-purple-200">
-                                                    <Target size={28} />
-                                                </div>
-                                                ภาพรวมความแม่นยำ (Overall Accuracy Trend)
-                                            </h2>
-                                            <p className="text-gray-500 mt-2 ml-[60px] text-base">
-                                                วัดผลรวมทุกตลาด: เส้น <span className="text-purple-600 font-bold">สีม่วง</span> คือความแม่นยำ (%) | แท่ง <span className="text-red-400 font-bold">สีแดง</span> คือมูลค่าความเสียหาย (฿)
-                                            </p>
-                                        </div>
-                                        <div className="flex items-center gap-8">
-                                            <div className="text-right">
-                                                <p className="text-sm text-gray-400 mb-1">ความแม่นยำเฉลี่ย (30 วัน)</p>
-                                                <p className="text-4xl font-black text-cafe-900">
-                                                    {accuracyAnalysis.summary.overallAccuracy.toFixed(1)}<span className="text-2xl text-gray-400">%</span>
-                                                </p>
-                                            </div>
-                                            <div className="text-right">
-                                                <p className="text-sm text-gray-400 mb-1">เงินจมรวม</p>
-                                                <p className="text-4xl font-black text-red-500">
-                                                    ฿{accuracyAnalysis.summary.totalWasteCost.toLocaleString()}
-                                                </p>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div className="h-[400px] w-full">
-                                        <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
-                                            <ComposedChart data={accuracyAnalysis.dailyTrend.slice(-30)} margin={{ top: 20, right: 0, bottom: 20, left: 0 }}>
-                                                <defs>
-                                                    <linearGradient id="accuracyGradient" x1="0" y1="0" x2="0" y2="1">
-                                                        <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.3} />
-                                                        <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
-                                                    </linearGradient>
-                                                </defs>
-                                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                                                <XAxis
-                                                    dataKey="date"
-                                                    tickFormatter={(date) => new Date(date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}
-                                                    tick={{ fill: '#94a3b8', fontSize: 12 }}
-                                                    tickLine={false}
-                                                    axisLine={false}
-                                                    dy={15}
-                                                />
-                                                <YAxis
-                                                    yAxisId="left"
-                                                    domain={[0, 100]}
-                                                    tick={{ fill: '#8b5cf6', fontSize: 12, fontWeight: 600 }}
-                                                    tickLine={false}
-                                                    axisLine={false}
-                                                    unit="%"
-                                                />
-                                                <YAxis
-                                                    yAxisId="right"
-                                                    orientation="right"
-                                                    tick={{ fill: '#f87171', fontSize: 12 }}
-                                                    tickLine={false}
-                                                    axisLine={false}
-                                                    tickFormatter={(val) => `฿${val}`}
-                                                />
-                                                <Tooltip
-                                                    contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)' }}
-                                                    formatter={(value: string | number, name: string) => {
-                                                        if (name === 'Accuracy') return [`${parseFloat(String(value)).toFixed(1)}%`, '🎯 ความแม่นยำ'];
-                                                        if (name === 'Money Lost') return [`฿${value.toLocaleString()}`, '💸 มูลค่าความเสียหาย'];
-                                                        return [value, name];
-                                                    }}
-                                                    labelFormatter={(label) => new Date(label).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-                                                />
-                                                <Legend iconType="circle" wrapperStyle={{ paddingTop: '20px' }} />
-
-                                                {/* Candlestick-like Bars for Money Lost */}
-                                                <Bar
-                                                    yAxisId="right"
-                                                    dataKey="totalWasteCost"
-                                                    name="Money Lost"
-                                                    fill="#f87171"
-                                                    barSize={12}
-                                                    radius={[4, 4, 4, 4]}
-                                                    fillOpacity={0.6}
-                                                />
-
-                                                {/* Smooth Line for Accuracy */}
-                                                <Area
-                                                    yAxisId="left"
-                                                    type="monotone"
-                                                    dataKey="accuracy"
-                                                    name="Accuracy"
-                                                    stroke="#8b5cf6"
-                                                    strokeWidth={4}
-                                                    fill="url(#accuracyGradient)"
-                                                    dot={{ r: 4, strokeWidth: 2, fill: '#fff', stroke: '#8b5cf6' }}
-                                                    activeDot={{ r: 8, strokeWidth: 0, fill: '#8b5cf6' }}
-                                                />
-                                            </ComposedChart>
-                                        </ResponsiveContainer>
-                                    </div>
-                                </div>
-                            )}
-
-                            <div className="flex items-center justify-between">
-                                <h2 className="text-xl font-bold text-cafe-900 flex items-center gap-2">
-                                    <Store className="text-gray-400" />
-                                    แยกตามตลาด (Market Breakdown)
-                                </h2>
-                                <div className="text-sm text-cafe-500">
-                                    เลือกตลาดเพื่อดูรายละเอียด
-                                </div>
-                            </div>
-
-                            {/* Market Cards Grid */}
-
-                            {/* Market Cards Grid */}
-                            {accuracyAnalysis && accuracyAnalysis.marketAccuracy.length > 0 ? (
-                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                    {accuracyAnalysis.marketAccuracy.map((market, idx) => (
-                                        <div
-                                            key={market.marketId}
-                                            className="group relative bg-white border border-cafe-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all hover:border-purple-200 hover:-translate-y-1 overflow-hidden"
-                                        >
-                                            {/* Click area for navigation */}
-                                            <div
-                                                className="absolute inset-0 cursor-pointer z-0"
-                                                onClick={() => setViewingMarketId(market.marketId)}
-                                            />
-
-                                            {/* Delete Button (Z-Index higher to be clickable) */}
-                                            <button
-                                                onClick={async (e) => {
-                                                    e.stopPropagation();
-                                                    if (window.confirm(`คุณต้องการลบประวัติการทำนายทั้งหมดของ "${market.marketName}" ใช่ไหม? \n(ข้อมูลจะหายไปถาวร)`)) {
-                                                        try {
-                                                            const deleteForecasts = useStore.getState().deleteForecastsForMarket;
-                                                            await deleteForecasts(market.marketId);
-                                                            alert(`ลบประวัติการทำนายของ "${market.marketName}" เรียบร้อยแล้ว`);
-                                                        } catch (err) {
-                                                            console.error('Delete failed:', err);
-                                                            alert('เกิดข้อผิดพลาดในการลบข้อมูล กรุณาลองใหม่อีกครั้ง');
-                                                        }
-                                                    }
-                                                }}
-                                                className="absolute top-4 right-4 z-10 p-2 text-stone-400 hover:text-red-500 hover:bg-red-50 rounded-full transition-all shadow-sm bg-stone-50"
-                                                title="ลบประวัติการทำนาย"
-                                            >
-                                                <Trash2 size={18} />
-                                            </button>
-
-                                            <div className="absolute top-0 right-0 p-4 opacity-5 pointer-events-none">
-                                                <Store size={80} className="text-purple-600" />
-                                            </div>
-
-                                            <div className="relative z-0 pointer-events-none">
-                                                <div className="flex items-start justify-between mb-4 pr-8">
-                                                    <div>
-                                                        <div className="text-sm text-cafe-500 mb-1">Market</div>
-                                                        <h3 className="text-xl font-bold text-cafe-900 group-hover:text-purple-700 transition-colors">
-                                                            {market.marketName}
-                                                        </h3>
-                                                    </div>
-                                                    <div className="w-8 h-8 rounded-full flex items-center justify-center bg-purple-50 text-purple-600 font-bold group-hover:bg-purple-600 group-hover:text-white transition-all text-sm">
-                                                        {idx + 1}
-                                                    </div>
-                                                </div>
-
-                                                <div className="grid grid-cols-2 gap-4 mb-4">
-                                                    <div className="text-center p-3 bg-green-50 rounded-xl">
-                                                        <div className={`text-2xl font-black ${market.accuracy >= 80 ? 'text-green-600' : 'text-yellow-600'}`}>
-                                                            {market.accuracy.toFixed(0)}%
-                                                        </div>
-                                                        <div className="text-xs text-green-700 font-medium">ความแม่นยำ</div>
-                                                    </div>
-                                                    <div className="text-center p-3 bg-blue-50 rounded-xl">
-                                                        <div className="text-2xl font-black text-blue-600">
-                                                            {market.sampleSize}
-                                                        </div>
-                                                        <div className="text-xs text-blue-700 font-medium">วันที่มีข้อมูล</div>
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex items-center justify-between text-xs text-cafe-500 pt-4 border-t border-cafe-100">
-                                                    <div className="flex items-center gap-1 text-orange-500">
-                                                        <ArrowUpRight size={14} />
-                                                        ผลิตเกิน {market.wasteQty}
-                                                    </div>
-                                                    <div className="flex items-center gap-1 text-red-500">
-                                                        <ArrowDownRight size={14} />
-                                                        ของขาด {market.stockoutQty}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : (
-                                <div className="text-center py-12 bg-cafe-50 rounded-2xl border-2 border-dashed border-cafe-200">
-                                    <Target className="mx-auto text-cafe-300 mb-4" size={48} />
-                                    <p className="text-cafe-500">ยังไม่มีข้อมูลการขายเพื่อวิเคราะห์</p>
-                                </div>
-                            )}
-                        </div>
-                    )}
-                </div>
-            )
-            }
-        </div >
+    void loadWeather();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDate]);
+
+  const isSkipped = useMemo(
+    () => isMarketSkippedOnDate(selectedDate, selectedMarket, marketTripLogs),
+    [selectedDate, selectedMarket, marketTripLogs]
+  );
+
+  const handleToggleSkip = useCallback(() => {
+    if (!selectedMarket || typeof toggleMarketTripStatus !== 'function') return;
+    const nextStatus = isSkipped ? 'visited' : 'skipped';
+    void toggleMarketTripStatus(
+      selectedDate,
+      selectedMarket,
+      nextStatus,
+      getMarketName(selectedMarket)
     );
+  }, [
+    selectedDate,
+    selectedMarket,
+    isSkipped,
+    toggleMarketTripStatus,
+    getMarketName,
+  ]);
+
+  // Instant Smart/Ecosystem Forecast Calculation (no artificial delay)
+  const calculateForecasts = useCallback(async () => {
+    if (products.length === 0 || isSkipped) {
+      setIsCalculating(false);
+      return;
+    }
+
+    const runId = ++forecastRunIdRef.current;
+    setIsCalculating(true);
+
+    const { productSales: latestSales, markets: latestMarkets } =
+      useStore.getState();
+
+    // Filter out consignment sales from regular market demand forecasting
+    const consignmentMarketIds = new Set(
+      latestMarkets.filter((m) => m.type === 'consignment').map((m) => m.id)
+    );
+    const rawRegularMarketSales = latestSales.filter(
+      (s) => !s.marketId || !consignmentMarketIds.has(s.marketId)
+    );
+
+    const regularMarketSales = extractRealSalesFromEvidence(
+      rawRegularMarketSales,
+      products,
+      latestMarkets
+    );
+
+    const trimmedMarketId = selectedMarket.trim();
+    const eligibleProducts = products.filter((p) => {
+      if (p.isActive === false) return false;
+      if (trimmedMarketId && p.marketIds && p.marketIds.length > 0) {
+        return p.marketIds.includes(trimmedMarketId);
+      }
+      return true;
+    });
+
+    const forecastItems: {
+      id: string;
+      name: string;
+      product: Product;
+      variant?: Variant;
+    }[] = [];
+
+    eligibleProducts.forEach((p) => {
+      const activeVariants = (p.variants || []).filter(
+        (v) => v.isActive !== false
+      );
+      if (activeVariants.length > 0) {
+        activeVariants.forEach((v) => {
+          forecastItems.push({
+            id: v.id,
+            name: `${p.name} - ${v.name}`,
+            product: p,
+            variant: v,
+          });
+        });
+      } else {
+        forecastItems.push({ id: p.id, name: p.name, product: p });
+      }
+    });
+
+    if (forecastItems.length === 0) {
+      if (forecastRunIdRef.current === runId) {
+        setResults([]);
+        setIsCalculating(false);
+      }
+      return;
+    }
+
+    const marketName = getMarketName(selectedMarket);
+    const inputsToProcess = forecastItems.map((item) => ({
+      product: item.variant
+        ? { ...item.product, price: item.variant.price, cost: item.variant.cost }
+        : item.product,
+      productId: item.product.id,
+      variantId: item.variant?.id,
+      marketId: selectedMarket,
+      marketName,
+      targetDate: selectedDate,
+      productSales: regularMarketSales,
+      historicalForecasts: productionForecasts as any,
+      autoFetchWeather: false,
+      weatherCondition: selectedWeather as any,
+    }));
+
+    try {
+      const workerResults = await forecasterEngine.calculateBatchForecasts(
+        inputsToProcess,
+        true
+      );
+      if (forecastRunIdRef.current === runId) {
+        setResults(workerResults as unknown as ForecastResult[]);
+      }
+    } catch (error) {
+      console.warn(
+        'Worker calculation failed, falling back to main thread:',
+        error
+      );
+      try {
+        const fallbackResults = await Promise.all(
+          inputsToProcess.map(async (input, idx) => {
+            const item = forecastItems[idx];
+            const forecast = await calculateEcosystemForecast(input);
+            return {
+              productId: item.id,
+              productName: item.name,
+              forecast,
+            };
+          })
+        );
+        if (forecastRunIdRef.current === runId) {
+          setResults(fallbackResults);
+        }
+      } catch (fallbackError) {
+        console.error('Fallback calculation failed:', fallbackError);
+        if (forecastRunIdRef.current === runId) {
+          setResults(
+            forecastItems.map((item) => ({
+              productId: item.id,
+              productName: item.name,
+              forecast: {} as ForecastOutput,
+              error: 'ไม่สามารถคำนวณแผนได้',
+            }))
+          );
+        }
+      }
+    } finally {
+      if (forecastRunIdRef.current === runId) {
+        setIsCalculating(false);
+      }
+    }
+  }, [
+    products,
+    selectedMarket,
+    selectedWeather,
+    selectedDate,
+    productionForecasts,
+    productSales,
+    isSkipped,
+    getMarketName,
+  ]);
+
+  useEffect(() => {
+    void calculateForecasts();
+  }, [calculateForecasts]);
+
+  // Build grouped Profit-Max daily plan
+  const profitPlan = useMemo(
+    () =>
+      buildDailyProfitPlan({
+        results,
+        products,
+        selectedMarketId: selectedMarket,
+        weatherCondition: selectedWeather,
+        targetDate: selectedDate,
+      }),
+    [results, products, selectedMarket, selectedWeather, selectedDate]
+  );
+
+  // Expand/collapse helpers for multi-variant menu cards
+  const expandableGroupIds = useMemo(
+    () =>
+      profitPlan.groups
+        .filter((g) => g.hasVariants)
+        .map((g) => g.productId),
+    [profitPlan.groups]
+  );
+
+  const allExpanded = useMemo(
+    () =>
+      expandableGroupIds.length > 0 &&
+      expandableGroupIds.every((id) => expandedProductIds.has(id)),
+    [expandableGroupIds, expandedProductIds]
+  );
+
+  const handleToggleExpand = useCallback((productId: string) => {
+    setExpandedProductIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) {
+        next.delete(productId);
+      } else {
+        next.add(productId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleExpandAll = useCallback(() => {
+    if (allExpanded) {
+      setExpandedProductIds(new Set());
+    } else {
+      setExpandedProductIds(new Set(expandableGroupIds));
+    }
+  }, [allExpanded, expandableGroupIds]);
+
+  // Accuracy Tab Calculations (passing marketTripLogs to filter skipped/non-selling days)
+  const accuracyAnalysis = useMemo(() => {
+    if (activeTab !== 'accuracy') return null;
+    return analyzeAccuracy(
+      productionForecasts as any,
+      productSales,
+      products,
+      dailyInventory,
+      markets,
+      marketTripLogs
+    );
+  }, [
+    activeTab,
+    productionForecasts,
+    productSales,
+    products,
+    dailyInventory,
+    markets,
+    marketTripLogs,
+  ]);
+
+  const viewingMarketAnalysis = useMemo(() => {
+    if (!viewingMarketId || !accuracyAnalysis) return null;
+    const filteredForecasts = productionForecasts.filter(
+      (f) => f.marketId === viewingMarketId
+    );
+    return analyzeAccuracy(
+      filteredForecasts as any,
+      productSales,
+      products,
+      dailyInventory,
+      markets,
+      marketTripLogs
+    );
+  }, [
+    viewingMarketId,
+    accuracyAnalysis,
+    productionForecasts,
+    productSales,
+    products,
+    dailyInventory,
+    markets,
+    marketTripLogs,
+  ]);
+
+  const tabs: { id: PlannerTab; label: string; icon: React.ReactNode }[] = [
+    {
+      id: 'plan',
+      label: 'แผนการผลิต',
+      icon: <Calendar className="h-4 w-4 shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: 'accuracy',
+      label: 'ความแม่นยำ',
+      icon: <Target className="h-4 w-4 shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: 'schedule',
+      label: 'ตารางตลาด',
+      icon: <Store className="h-4 w-4 shrink-0" aria-hidden="true" />,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Warm Bakery Header & Tabs */}
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-[#2C1E16]">
+            แผนเตรียมขนมประจำวัน
+          </h2>
+          <p className="mt-0.5 text-sm text-[#6B5548]">
+            คำนวณยอดผลิตที่ทำกำไรสูงสุดพร้อมลดของเหลือทิ้งในแต่ละตลาด
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="มุมมองแผนการผลิต"
+          className="inline-flex self-start overflow-x-auto rounded-xl border border-[#E7DDD1] bg-[#F6EFE6] p-1 md:self-auto"
+        >
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${
+                  isActive
+                    ? 'bg-[#FFFBF5] text-[#2C1E16] shadow-xs ring-1 ring-[#E7DDD1]'
+                    : 'text-[#6B5548] hover:text-[#2C1E16]'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tab 1: Daily Production Plan */}
+      {activeTab === 'plan' && (
+        <div className="space-y-5">
+          <ProductionHeroSummary
+            selectedDate={selectedDate}
+            onDateChange={handleDateChange}
+            selectedMarketId={selectedMarket}
+            onMarketChange={handleMarketChange}
+            markets={markets}
+            scheduledMarketName={scheduledMarketName}
+            selectedWeather={selectedWeather}
+            onWeatherChange={setSelectedWeather}
+            smartWeather={smartWeather}
+            isFetchingWeather={isFetchingWeather}
+            isCalculating={isCalculating}
+            isSkipped={isSkipped}
+            onToggleSkip={handleToggleSkip}
+            totalQty={profitPlan.totalQty}
+            totalExpectedProfit={profitPlan.totalExpectedProfit}
+            totalExpectedRevenue={profitPlan.totalExpectedRevenue}
+            totalExpectedCost={profitPlan.totalExpectedCost}
+            activeMenuCount={profitPlan.activeMenuCount}
+          />
+
+          {/* Menu Production Ledger (hidden when market day is marked as holiday/skipped) */}
+          {!isSkipped && (
+            <section aria-label="รายการเมนูที่ควรเตรียม" className="space-y-3">
+              {/* List Header + Expand/Collapse All */}
+              {profitPlan.groups.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex items-baseline gap-2">
+                    <h3 className="text-base font-bold text-[#2C1E16]">
+                      รายการเตรียมขนมเรียงตามกำไรคาดหวัง
+                    </h3>
+                    <span className="text-xs font-medium tabular-nums text-[#7D6658]">
+                      {profitPlan.groups.length.toLocaleString('th-TH')} เมนู
+                    </span>
+                  </div>
+
+                  {expandableGroupIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleExpandAll}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-1.5 text-xs font-semibold text-[#5E4033] transition-colors hover:border-[#D9C7B4] hover:bg-[#F6EFE6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309]"
+                    >
+                      <ChevronsUpDown className="h-3.5 w-3.5 text-[#B45309]" aria-hidden="true" />
+                      <span>{allExpanded ? 'พับทั้งหมด' : 'กางทั้งหมด'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Loading State */}
+              {isCalculating && profitPlan.groups.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5] py-12 text-[#6B5548]">
+                  <Loader2 className="h-7 w-7 animate-spin text-[#B45309]" aria-hidden="true" />
+                  <p className="mt-3 text-sm font-medium">
+                    กำลังคำนวณยอดเตรียมขนมประจำวัน...
+                  </p>
+                </div>
+              ) : profitPlan.groups.length > 0 ? (
+                <div className="space-y-3">
+                  {profitPlan.groups.map((group) => (
+                    <ProductionMenuGroupCard
+                      key={group.productId}
+                      group={group}
+                      isExpanded={expandedProductIds.has(group.productId)}
+                      onToggleExpand={handleToggleExpand}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-[#DFC9B1] bg-[#FFFBF5] py-12 text-center text-[#7D6658]">
+                  <Package
+                    className="mx-auto mb-3 h-10 w-10 text-[#C6B39E]"
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm font-semibold text-[#5E4033]">
+                    ไม่มีรายการเมนูสำหรับตลาดนี้
+                  </p>
+                  <p className="mt-1 text-xs text-[#7D6658]">
+                    ลองเลือกตลาดอื่นหรือตรวจสอบการตั้งค่าเมนูที่เปิดขาย
+                  </p>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* Tab 2: Accuracy Dashboard */}
+      {activeTab === 'accuracy' && (
+        <div className="space-y-6">
+          {viewingMarketId ? (
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={() => setViewingMarketId(null)}
+                className="inline-flex items-center gap-2 rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-4 py-2 text-sm font-semibold text-[#5E4033] transition-colors hover:bg-[#F6EFE6]"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                <span>กลับไปหน้าภาพรวม</span>
+              </button>
+
+              {viewingMarketAnalysis ? (
+                <AccuracyDashboard data={viewingMarketAnalysis} />
+              ) : (
+                <div className="py-12 text-center">
+                  <Loader2
+                    className="mx-auto animate-spin text-[#B45309]"
+                    size={32}
+                  />
+                  <p className="mt-2 text-sm text-[#6B5548]">
+                    กำลังวิเคราะห์ข้อมูล...
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {accuracyAnalysis &&
+                (accuracyAnalysis.summary.skippedDaysCount ?? 0) > 0 && (
+                  <div className="flex items-center gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-2.5 text-sm text-[#92400E]">
+                    <Info className="h-4 w-4 shrink-0 text-[#B45309]" aria-hidden="true" />
+                    <span>
+                      ข้าม{' '}
+                      <strong className="tabular-nums">
+                        {accuracyAnalysis.summary.skippedDaysCount}
+                      </strong>{' '}
+                      วัน ที่ไม่ได้ออกขาย/วันหยุด เพื่อไม่ให้ดึงคะแนนความแม่นยำลง
+                    </span>
+                  </div>
+                )}
+
+              {/* Global Accuracy Scoreboard */}
+              {accuracyAnalysis && accuracyAnalysis.dailyTrend.length > 0 && (
+                <div className="rounded-2xl border border-[#E7DDD1] bg-white p-6 shadow-xs sm:p-8">
+                  <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-center">
+                    <div>
+                      <h3 className="flex items-center gap-3 text-xl font-bold text-[#2C1E16]">
+                        <span className="rounded-xl bg-[#FEF3C7] p-2.5 text-[#B45309]">
+                          <Target size={22} aria-hidden="true" />
+                        </span>
+                        ภาพรวมความแม่นยำย้อนหลัง (30 วันล่าสุด)
+                      </h3>
+                      <p className="mt-1.5 text-sm text-[#6B5548]">
+                        วัดผลรวมทุกตลาด: เส้นสีม่วงคือความแม่นยำ (%) • แท่งสีแดงคือมูลค่าของเหลือทิ้ง (฿)
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-6">
+                      <div className="text-right">
+                        <p className="text-xs text-[#7D6658]">ความแม่นยำเฉลี่ย</p>
+                        <p className="text-3xl font-black tabular-nums text-[#2C1E16]">
+                          {accuracyAnalysis.summary.overallAccuracy.toFixed(1)}
+                          <span className="text-lg font-semibold text-[#7D6658]">%</span>
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xs text-[#7D6658]">ต้นทุนของเหลือรวม</p>
+                        <p className="text-3xl font-black tabular-nums text-[#B91C1C]">
+                          ฿{accuracyAnalysis.summary.totalWasteCost.toLocaleString('th-TH')}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="h-[360px] w-full">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+                      <ComposedChart
+                        data={accuracyAnalysis.dailyTrend.slice(-30)}
+                        margin={{ top: 16, right: 0, bottom: 16, left: 0 }}
+                      >
+                        <defs>
+                          <linearGradient id="accuracyGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.28} />
+                            <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                        <XAxis
+                          dataKey="date"
+                          tickFormatter={(date) =>
+                            new Date(date).toLocaleDateString('th-TH', {
+                              day: 'numeric',
+                              month: 'short',
+                            })
+                          }
+                          tick={{ fill: '#94a3b8', fontSize: 12 }}
+                          tickLine={false}
+                          axisLine={false}
+                          dy={12}
+                        />
+                        <YAxis
+                          yAxisId="left"
+                          domain={[0, 100]}
+                          tick={{ fill: '#8b5cf6', fontSize: 12, fontWeight: 600 }}
+                          tickLine={false}
+                          axisLine={false}
+                          unit="%"
+                        />
+                        <YAxis
+                          yAxisId="right"
+                          orientation="right"
+                          tick={{ fill: '#f87171', fontSize: 12 }}
+                          tickLine={false}
+                          axisLine={false}
+                          tickFormatter={(val) => `฿${val}`}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            borderRadius: '14px',
+                            border: 'none',
+                            boxShadow: '0 12px 24px -6px rgba(0,0,0,0.12)',
+                          }}
+                          formatter={(value: string | number, name: string) => {
+                            if (name === 'Accuracy') {
+                              return [`${parseFloat(String(value)).toFixed(1)}%`, 'ความแม่นยำ'];
+                            }
+                            if (name === 'Money Lost') {
+                              return [`฿${Number(value).toLocaleString('th-TH')}`, 'มูลค่าของเหลือ'];
+                            }
+                            return [value, name];
+                          }}
+                          labelFormatter={(label) =>
+                            new Date(label).toLocaleDateString('th-TH', {
+                              weekday: 'long',
+                              day: 'numeric',
+                              month: 'long',
+                              year: 'numeric',
+                            })
+                          }
+                        />
+                        <Legend iconType="circle" wrapperStyle={{ paddingTop: '16px' }} />
+                        <Bar
+                          yAxisId="right"
+                          dataKey="totalWasteCost"
+                          name="Money Lost"
+                          fill="#f87171"
+                          barSize={12}
+                          radius={[4, 4, 4, 4]}
+                          fillOpacity={0.6}
+                        />
+                        <Area
+                          yAxisId="left"
+                          type="monotone"
+                          dataKey="accuracy"
+                          name="Accuracy"
+                          stroke="#8b5cf6"
+                          strokeWidth={3.5}
+                          fill="url(#accuracyGradient)"
+                          dot={{ r: 3.5, strokeWidth: 2, fill: '#fff', stroke: '#8b5cf6' }}
+                          activeDot={{ r: 7, strokeWidth: 0, fill: '#8b5cf6' }}
+                        />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between">
+                <h3 className="flex items-center gap-2 text-lg font-bold text-[#2C1E16]">
+                  <Store className="h-5 w-5 text-[#B45309]" aria-hidden="true" />
+                  <span>แยกตามตลาด</span>
+                </h3>
+                <span className="text-sm text-[#7D6658]">
+                  เลือกตลาดเพื่อดูรายละเอียดรายวัน
+                </span>
+              </div>
+
+              {accuracyAnalysis && accuracyAnalysis.marketAccuracy.length > 0 ? (
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {accuracyAnalysis.marketAccuracy.map((market, idx) => {
+                    const marketId = market.marketId || '';
+                    const marketName = market.marketName || marketId;
+                    const accuracyValue = market.accuracy ?? 0;
+                    const sampleSize = market.sampleSize ?? 0;
+                    const wasteQty = market.wasteQty ?? 0;
+                    const stockoutQty = market.stockoutQty ?? 0;
+
+                    return (
+                      <div
+                        key={marketId || idx}
+                        className="group relative overflow-hidden rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5] transition-all hover:border-[#D9C7B4] hover:shadow-sm"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setViewingMarketId(marketId)}
+                          className="block w-full cursor-pointer p-5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#B45309]"
+                        >
+                          <div className="mb-4 flex items-start justify-between pr-10">
+                            <div>
+                              <p className="text-xs font-medium text-[#7D6658]">ตลาด</p>
+                              <h4 className="mt-0.5 text-lg font-bold text-[#2C1E16] group-hover:text-[#B45309]">
+                                {marketName}
+                              </h4>
+                            </div>
+                            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F6EFE6] text-xs font-bold tabular-nums text-[#5E4033]">
+                              {idx + 1}
+                            </span>
+                          </div>
+
+                          <div className="mb-4 grid grid-cols-2 gap-3">
+                            <div className="rounded-xl bg-[#ECFDF5] p-3 text-center">
+                              <div
+                                className={`text-2xl font-black tabular-nums ${
+                                  accuracyValue >= 80
+                                    ? 'text-[#047857]'
+                                    : 'text-[#B45309]'
+                                }`}
+                              >
+                                {accuracyValue.toFixed(0)}%
+                              </div>
+                              <div className="text-xs font-medium text-[#047857]">
+                                ความแม่นยำ
+                              </div>
+                            </div>
+                            <div className="rounded-xl bg-[#F6EFE6] p-3 text-center">
+                              <div className="text-2xl font-black tabular-nums text-[#2C1E16]">
+                                {sampleSize}
+                              </div>
+                              <div className="text-xs font-medium text-[#6B5548]">
+                                วันที่ออกขาย
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between border-t border-[#EFE6DC] pt-3 text-xs">
+                            <span className="inline-flex items-center gap-1 font-medium text-[#B45309]">
+                              <ArrowUpRight size={14} aria-hidden="true" />
+                              เหลือ {wasteQty} ชิ้น
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-medium text-[#9F1239]">
+                              <ArrowDownRight size={14} aria-hidden="true" />
+                              ขาด {stockoutQty} ชิ้น
+                            </span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            if (
+                              window.confirm(
+                                `คุณต้องการลบประวัติการทำนายทั้งหมดของ "${marketName}" ใช่ไหม?\n(ข้อมูลจะหายไปถาวร)`
+                              )
+                            ) {
+                              try {
+                                const deleteForecasts =
+                                  useStore.getState().deleteForecastsForMarket;
+                                await deleteForecasts(marketId);
+                                alert(
+                                  `ลบประวัติการทำนายของ "${marketName}" เรียบร้อยแล้ว`
+                                );
+                              } catch (err) {
+                                console.error('Delete failed:', err);
+                                alert(
+                                  'เกิดข้อผิดพลาดในการลบข้อมูล กรุณาลองใหม่อีกครั้ง'
+                                );
+                              }
+                            }
+                          }}
+                          className="absolute right-4 top-4 z-10 rounded-full bg-[#F6EFE6] p-2 text-[#7D6658] transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+                          title="ลบประวัติการทำนาย"
+                          aria-label={`ลบประวัติการทำนายของ ${marketName}`}
+                        >
+                          <Trash2 size={16} aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-[#DFC9B1] bg-[#FFFBF5] py-12 text-center">
+                  <Target
+                    className="mx-auto mb-3 text-[#C6B39E]"
+                    size={42}
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm font-medium text-[#6B5548]">
+                    ยังไม่มีข้อมูลการขายเพื่อวิเคราะห์ความแม่นยำ
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Market Schedule */}
+      {activeTab === 'schedule' && <MarketScheduler />}
+    </div>
+  );
 };
