@@ -1269,6 +1269,283 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
               </div>
             )}
 
+            {/* Fuel Deduction Controls (Placed right below Debt Stack Days for 1-glance overview) */}
+            <div
+              className={`mt-4 rounded-2xl border transition-all duration-300 overflow-hidden ${
+                vehicleConfig.isFuelDeductionEnabled
+                  ? 'bg-[#FFF7ED]/70 border-[#FED7AA]'
+                  : 'bg-[#F6EFE6]/45 border-[#E7DDD1]'
+              }`}
+            >
+              <div className="px-4 py-3 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={`p-2 rounded-xl transition-all shrink-0 ${
+                      vehicleConfig.isFuelDeductionEnabled
+                        ? 'bg-[#C2410C] text-white'
+                        : 'bg-[#E7DDD1] text-[#8C7568]'
+                    }`}
+                  >
+                    <Fuel size={16} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h3 className="font-bold text-[#2C1E16] text-xs sm:text-sm">
+                        หักค่าน้ำมันไป-กลับตลาด
+                      </h3>
+                      <span
+                        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${fuelSourceBadge.className}`}
+                      >
+                        {fuelSourceBadge.label}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#6B5548] truncate mt-0.5">
+                      {vehicleConfig.vehicleName || 'รถร้าน'} • {fuelStationLabel} {fuelTypeLabel} •{' '}
+                      <strong className="tabular-nums text-[#2C1E16]">
+                        ฿{resolvedFuelPrice.price.toFixed(2)}/ลิตร
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {vehicleConfig.isFuelDeductionEnabled && (
+                    <button
+                      type="button"
+                      onClick={handleRefreshOilPrices}
+                      disabled={isRefreshingOil}
+                      aria-label="อัปเดตราคาน้ำมันล่าสุด"
+                      title="อัปเดตราคาน้ำมันล่าสุด"
+                      className="inline-flex items-center justify-center rounded-xl border border-[#DFD2C3] bg-white p-2 text-[#5E4033] transition-colors hover:border-[#B45309] hover:text-[#B45309] disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={isRefreshingOil ? 'animate-spin' : ''}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={vehicleConfig.isFuelDeductionEnabled}
+                    aria-label="เปิดหรือปิดการหักค่าน้ำมันไป-กลับตลาด"
+                    onClick={() =>
+                      void updateVehicleConfig({
+                        isFuelDeductionEnabled: !vehicleConfig.isFuelDeductionEnabled,
+                      })
+                    }
+                    className={`relative w-12 h-7 rounded-full transition-colors duration-200 ${
+                      vehicleConfig.isFuelDeductionEnabled ? 'bg-[#C2410C]' : 'bg-[#D6C7B8]'
+                    }`}
+                  >
+                    <span
+                      className={`block absolute top-0.5 w-6 h-6 bg-white rounded-full shadow-sm transition-transform duration-200 ${
+                        vehicleConfig.isFuelDeductionEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {vehicleConfig.isFuelDeductionEnabled && (
+                <div className="px-3.5 pb-3.5 space-y-2.5">
+                  <div className="bg-white rounded-xl p-3 border border-[#FED7AA]/80 space-y-3">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
+                        <span className="text-[11px] font-bold text-[#5E4033] flex items-center gap-1">
+                          <Route size={13} className="text-[#C2410C]" aria-hidden="true" />
+                          <span>
+                            {allocationSource === 'profit'
+                              ? 'ทริปตลาดที่จับคู่อัตโนมัติ / เพิ่มเอง'
+                              : 'ทริปตลาดที่เลือกสำหรับรอบนี้'}
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-semibold tabular-nums text-[#7D6658]">
+                          {totalTripCount > 0
+                            ? `${totalTripCount} ทริป • ${totalTripDistanceKm.toLocaleString('th-TH')} กม. ≈ ${formatCurrency(calculatedTripFuelCost)}`
+                            : 'ยังไม่พบทริป'}
+                        </span>
+                      </div>
+
+                      {(activeAutoTrips.length > 0 || resolvedExtraTrips.length > 0) ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeAutoTrips.map((trip) => (
+                            <span
+                              key={trip.key}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#FED7AA] bg-[#FFF7ED] px-2 py-1 text-[11px] text-[#9A3412]"
+                            >
+                              <span className="font-semibold">{trip.marketName}</span>
+                              {selectedProfitDate === 'all' && trip.date && (
+                                <span className="text-[10px] text-[#C2410C]/80">
+                                  (
+                                  {new Date(trip.date).toLocaleDateString('th-TH', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                  })}
+                                  )
+                                </span>
+                              )}
+                              <span className="tabular-nums text-[#7D6658]">
+                                {trip.hasDistanceConfigured
+                                  ? `${trip.roundTripDistanceKm} กม. • ${formatCurrency(trip.fuelCost)}`
+                                  : 'ยังไม่ระบุ กม.'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExcludedAutoTripKeys((prev) => [...prev, trip.key]);
+                                  setFuelOverrideInput(null);
+                                }}
+                                aria-label={`นำทริป ${trip.marketName} ออก`}
+                                className="ml-0.5 rounded-full p-0.5 text-[#C2410C] hover:bg-[#FFEDD5]"
+                              >
+                                <X size={11} aria-hidden="true" />
+                              </button>
+                            </span>
+                          ))}
+
+                          {resolvedExtraTrips.map((trip) => (
+                            <span
+                              key={trip.id}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#FDE68A] bg-[#FEF3C7]/70 px-2 py-1 text-[11px] text-[#92400E]"
+                            >
+                              <span className="font-semibold">{trip.marketName}</span>
+                              <span className="tabular-nums text-[#78350F]">
+                                {trip.hasDistanceConfigured
+                                  ? `${trip.roundTripDistanceKm} กม. • ${formatCurrency(trip.fuelCost)}`
+                                  : 'ยังไม่ระบุ กม.'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExtraMarketTrips((prev) =>
+                                    prev.filter((item) => item.id !== trip.id)
+                                  );
+                                  setFuelOverrideInput(null);
+                                }}
+                                aria-label={`นำทริป ${trip.marketName} ออก`}
+                                className="ml-0.5 rounded-full p-0.5 text-[#92400E] hover:bg-[#FDE68A]"
+                              >
+                                <X size={11} aria-hidden="true" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[#8C7568] bg-[#FFFBF5] border border-dashed border-[#DFD2C3] rounded-lg px-2.5 py-2">
+                          {allocationSource === 'profit'
+                            ? 'ไม่พบชื่อตลาดที่ตรงกับกำไรรอบนี้ — เลือกตลาดเพิ่มหรือกรอกยอดเองด้านล่างได้'
+                            : 'เลือกตลาดที่วิ่งไปขายเพื่อคำนวณค่าน้ำมันอัตโนมัติ หรือกรอกยอดเองด้านล่าง'}
+                        </p>
+                      )}
+
+                      {excludedAutoTripKeys.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExcludedAutoTripKeys([]);
+                            setFuelOverrideInput(null);
+                          }}
+                          className="mt-1.5 text-[11px] font-semibold text-[#B45309] underline hover:text-[#92400E]"
+                        >
+                          คืนค่าทริปที่จับคู่อัตโนมัติทั้งหมด
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5 pt-2.5 border-t border-[#F0E7DC]">
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11px] font-medium text-[#6B5548]">
+                          เพิ่ม / สลับตลาดสำหรับคำนวณค่าน้ำมัน
+                        </label>
+                        <div className="flex gap-1.5">
+                          <select
+                            value={marketPickerId || selectableFuelMarkets[0]?.id || ''}
+                            onChange={(e) => setMarketPickerId(e.target.value)}
+                            className="flex-1 min-w-0 rounded-xl border border-[#DFD2C3] bg-[#FFFBF5] px-2.5 py-2 text-xs font-medium text-[#2C1E16] outline-none focus:border-[#B45309]"
+                          >
+                            {selectableFuelMarkets.length === 0 ? (
+                              <option value="">ยังไม่มีตลาดนัดในระบบ</option>
+                            ) : (
+                              selectableFuelMarkets.map((market) => {
+                                const km = market.roundTripDistanceKm || 0;
+                                const est =
+                                  km > 0
+                                    ? calculateFuelCost(
+                                        km,
+                                        vehicleConfig.kmPerLiter,
+                                        resolvedFuelPrice.price
+                                      ).roundedCost
+                                    : 0;
+                                return (
+                                  <option key={market.id} value={market.id}>
+                                    {market.name}
+                                    {km > 0 ? ` (${km} กม. • ~฿${est})` : ' (ยังไม่ระบุ กม.)'}
+                                  </option>
+                                );
+                              })
+                            )}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={handleAddExtraMarketTrip}
+                            disabled={selectableFuelMarkets.length === 0}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#C2410C] bg-[#FFF7ED] px-2.5 py-2 text-xs font-bold text-[#C2410C] transition-colors hover:bg-[#FFEDD5] disabled:opacity-40"
+                          >
+                            <Plus size={13} aria-hidden="true" />
+                            <span>เพิ่ม</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-medium text-[#6B5548]">
+                            แก้ยอดหักค่าน้ำมันหน้างาน (บาท)
+                          </label>
+                          {fuelOverrideInput !== null && (
+                            <button
+                              type="button"
+                              onClick={() => setFuelOverrideInput(null)}
+                              className="text-[11px] font-semibold text-[#B45309] underline hover:text-[#92400E]"
+                            >
+                              ใช้ยอดอัตโนมัติ
+                            </button>
+                          )}
+                        </div>
+                        <div className="relative">
+                          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#C2410C]">
+                            ฿
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={
+                              fuelOverrideInput !== null
+                                ? fuelOverrideInput
+                                : calculatedTripFuelCost > 0
+                                  ? String(calculatedTripFuelCost)
+                                  : ''
+                            }
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              if (/^\d*\.?\d*$/.test(next)) {
+                                setFuelOverrideInput(next);
+                              }
+                            }}
+                            placeholder="0"
+                            className="w-full rounded-xl border border-[#DFD2C3] bg-[#FFFBF5] py-2 pl-7 pr-3 text-sm font-bold tabular-nums text-[#2C1E16] outline-none focus:border-[#C2410C] focus:bg-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Debt & Fuel Deduction Waterfall */}
             {numAmount > 0 && (effectiveDebtAmount > 0 || effectiveFuelAmount > 0) && (
               <div className="mt-4 space-y-2">
@@ -2143,300 +2420,6 @@ export const AllocationStation = React.memo(({ onAllocate }: AllocationStationPr
                     <Check size={15} />
                     บันทึกการตั้งค่า
                   </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════════════
-          PRIORITY DEDUCTION 2: FUEL DEDUCTION (หักค่าน้ำมันไป-กลับตลาด)
-         ═══════════════════════════════════════════════════════════════ */}
-      <div className="mx-6 mb-5">
-        <div
-          className={`rounded-2xl border transition-all duration-300 overflow-hidden ${
-            vehicleConfig.isFuelDeductionEnabled
-              ? 'bg-[#FFF7ED]/70 border-[#FED7AA]'
-              : 'bg-[#F6EFE6]/35 border-[#E7DDD1]'
-          }`}
-        >
-          {/* Header Row */}
-          <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div
-                className={`p-2.5 rounded-xl transition-all shrink-0 ${
-                  vehicleConfig.isFuelDeductionEnabled
-                    ? 'bg-[#C2410C] text-white'
-                    : 'bg-[#E7DDD1] text-[#8C7568]'
-                }`}
-              >
-                <Fuel size={18} aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="font-bold text-[#2C1E16] text-sm sm:text-base flex flex-wrap items-center gap-2">
-                  <span>หักค่าน้ำมันไป-กลับตลาด (Fuel Deduction)</span>
-                  {vehicleConfig.isFuelDeductionEnabled && (
-                    <span className="text-[11px] px-2 py-0.5 bg-[#C2410C] text-white rounded-full font-medium">
-                      เปิดใช้งาน
-                    </span>
-                  )}
-                </h3>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#6B5548]">
-                  <span>
-                    {vehicleConfig.vehicleName || 'รถร้าน'} • {fuelStationLabel} {fuelTypeLabel} •{' '}
-                    <strong className="tabular-nums text-[#2C1E16]">
-                      ฿{resolvedFuelPrice.price.toFixed(2)}/ลิตร
-                    </strong>{' '}
-                    ({vehicleConfig.kmPerLiter} กม./ลิตร)
-                  </span>
-                  <span
-                    className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${fuelSourceBadge.className}`}
-                  >
-                    {fuelSourceBadge.label}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              {vehicleConfig.isFuelDeductionEnabled && (
-                <button
-                  type="button"
-                  onClick={handleRefreshOilPrices}
-                  disabled={isRefreshingOil}
-                  aria-label="อัปเดตราคาน้ำมันล่าสุด"
-                  title="อัปเดตราคาน้ำมันล่าสุด"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD2C3] bg-white px-3 py-2 text-xs font-semibold text-[#5E4033] transition-colors hover:border-[#B45309] hover:text-[#B45309] disabled:opacity-50"
-                >
-                  <RefreshCw
-                    size={14}
-                    className={isRefreshingOil ? 'animate-spin' : ''}
-                    aria-hidden="true"
-                  />
-                  <span className="hidden sm:inline">รีเฟรชราคา</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={vehicleConfig.isFuelDeductionEnabled}
-                aria-label="เปิดหรือปิดการหักค่าน้ำมันไป-กลับตลาด"
-                onClick={() =>
-                  void updateVehicleConfig({
-                    isFuelDeductionEnabled: !vehicleConfig.isFuelDeductionEnabled,
-                  })
-                }
-                className={`relative w-13 h-7 rounded-full transition-colors duration-200 ${
-                  vehicleConfig.isFuelDeductionEnabled ? 'bg-[#C2410C]' : 'bg-[#D6C7B8]'
-                }`}
-              >
-                <span
-                  className={`block absolute top-0.5 w-6 h-6 bg-white rounded-full shadow-sm transition-transform duration-200 ${
-                    vehicleConfig.isFuelDeductionEnabled ? 'translate-x-6.5' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-
-          {/* Active Fuel Deduction Controls */}
-          {vehicleConfig.isFuelDeductionEnabled && (
-            <div className="px-5 pb-4 space-y-3">
-              <div className="bg-white rounded-xl p-4 border border-[#FED7AA]/80 space-y-3.5">
-                {/* Active Matched / Selected Trips */}
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold text-[#5E4033] flex items-center gap-1.5">
-                      <Route size={14} className="text-[#C2410C]" aria-hidden="true" />
-                      <span>
-                        {allocationSource === 'profit'
-                          ? 'ทริปตลาดที่จับคู่อัตโนมัติ / เพิ่มเอง'
-                          : 'ทริปตลาดที่เลือกสำหรับรอบนี้'}
-                      </span>
-                    </span>
-                    <span className="text-xs font-semibold tabular-nums text-[#7D6658]">
-                      {totalTripCount > 0
-                        ? `รวม ${totalTripCount} ทริป • ${totalTripDistanceKm.toLocaleString('th-TH')} กม. ≈ ${formatCurrency(calculatedTripFuelCost)}`
-                        : 'ยังไม่มีทริปตลาดที่จับคู่ได้'}
-                    </span>
-                  </div>
-
-                  {(activeAutoTrips.length > 0 || resolvedExtraTrips.length > 0) ? (
-                    <div className="flex flex-wrap gap-2">
-                      {activeAutoTrips.map((trip) => (
-                        <span
-                          key={trip.key}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#FED7AA] bg-[#FFF7ED] px-2.5 py-1.5 text-xs text-[#9A3412]"
-                        >
-                          <span className="font-semibold">{trip.marketName}</span>
-                          {selectedProfitDate === 'all' && trip.date && (
-                            <span className="text-[11px] text-[#C2410C]/80">
-                              (
-                              {new Date(trip.date).toLocaleDateString('th-TH', {
-                                day: 'numeric',
-                                month: 'short',
-                              })}
-                              )
-                            </span>
-                          )}
-                          <span className="tabular-nums text-[#7D6658]">
-                            {trip.hasDistanceConfigured
-                              ? `${trip.roundTripDistanceKm} กม. • ${formatCurrency(trip.fuelCost)}`
-                              : 'ยังไม่ระบุ กม.'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExcludedAutoTripKeys((prev) => [...prev, trip.key]);
-                              setFuelOverrideInput(null);
-                            }}
-                            aria-label={`นำทริป ${trip.marketName} ออก`}
-                            className="ml-0.5 rounded-full p-0.5 text-[#C2410C] hover:bg-[#FFEDD5]"
-                          >
-                            <X size={12} aria-hidden="true" />
-                          </button>
-                        </span>
-                      ))}
-
-                      {resolvedExtraTrips.map((trip) => (
-                        <span
-                          key={trip.id}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#FDE68A] bg-[#FEF3C7]/70 px-2.5 py-1.5 text-xs text-[#92400E]"
-                        >
-                          <span className="font-semibold">{trip.marketName}</span>
-                          <span className="tabular-nums text-[#78350F]">
-                            {trip.hasDistanceConfigured
-                              ? `${trip.roundTripDistanceKm} กม. • ${formatCurrency(trip.fuelCost)}`
-                              : 'ยังไม่ระบุ กม.'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExtraMarketTrips((prev) =>
-                                prev.filter((item) => item.id !== trip.id)
-                              );
-                              setFuelOverrideInput(null);
-                            }}
-                            aria-label={`นำทริป ${trip.marketName} ออก`}
-                            className="ml-0.5 rounded-full p-0.5 text-[#92400E] hover:bg-[#FDE68A]"
-                          >
-                            <X size={12} aria-hidden="true" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-[#8C7568] bg-[#FFFBF5] border border-dashed border-[#DFD2C3] rounded-lg px-3 py-2">
-                      {allocationSource === 'profit'
-                        ? 'ไม่พบชื่อตลาดที่ตรงกับรายการกำไรในรอบนี้ — สามารถเลือกตลาดเพิ่มหรือกรอกยอดค่าน้ำมันเองด้านล่างได้'
-                        : 'เลือกตลาดที่วิ่งไปขายเพื่อคำนวณค่าน้ำมันอัตโนมัติ หรือกรอกยอดค่าน้ำมันเองด้านล่าง'}
-                    </p>
-                  )}
-
-                  {excludedAutoTripKeys.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExcludedAutoTripKeys([]);
-                        setFuelOverrideInput(null);
-                      }}
-                      className="mt-2 text-xs font-semibold text-[#B45309] underline hover:text-[#92400E]"
-                    >
-                      คืนค่าทริปที่จับคู่อัตโนมัติทั้งหมด
-                    </button>
-                  )}
-                </div>
-
-                {/* Add/Switch Market + Direct Manual Override Controls */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3 border-t border-[#F0E7DC]">
-                  {/* Market Picker */}
-                  <div className="md:col-span-7 flex flex-col gap-1">
-                    <label className="text-xs font-medium text-[#6B5548]">
-                      เพิ่ม / สลับตลาดสำหรับคำนวณค่าน้ำมัน
-                    </label>
-                    <div className="flex gap-2">
-                      <select
-                        value={marketPickerId || selectableFuelMarkets[0]?.id || ''}
-                        onChange={(e) => setMarketPickerId(e.target.value)}
-                        className="flex-1 min-w-0 rounded-xl border border-[#DFD2C3] bg-[#FFFBF5] px-3 py-2 text-xs sm:text-sm font-medium text-[#2C1E16] outline-none focus:border-[#B45309]"
-                      >
-                        {selectableFuelMarkets.length === 0 ? (
-                          <option value="">ยังไม่มีตลาดนัดในระบบ</option>
-                        ) : (
-                          selectableFuelMarkets.map((market) => {
-                            const km = market.roundTripDistanceKm || 0;
-                            const est =
-                              km > 0
-                                ? calculateFuelCost(
-                                    km,
-                                    vehicleConfig.kmPerLiter,
-                                    resolvedFuelPrice.price
-                                  ).roundedCost
-                                : 0;
-                            return (
-                              <option key={market.id} value={market.id}>
-                                {market.name}
-                                {km > 0 ? ` (${km} กม. • ~฿${est})` : ' (ยังไม่ระบุ กม.)'}
-                              </option>
-                            );
-                          })
-                        )}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={handleAddExtraMarketTrip}
-                        disabled={selectableFuelMarkets.length === 0}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#C2410C] bg-[#FFF7ED] px-3 py-2 text-xs font-bold text-[#C2410C] transition-colors hover:bg-[#FFEDD5] disabled:opacity-40"
-                      >
-                        <Plus size={14} aria-hidden="true" />
-                        <span>เพิ่มทริป</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* On-the-spot Fuel Amount Override (No Sticky Zero) */}
-                  <div className="md:col-span-5 flex flex-col gap-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-[#6B5548]">
-                        แก้ยอดหักค่าน้ำมันหน้างาน (บาท)
-                      </label>
-                      {fuelOverrideInput !== null && (
-                        <button
-                          type="button"
-                          onClick={() => setFuelOverrideInput(null)}
-                          className="text-[11px] font-semibold text-[#B45309] underline hover:text-[#92400E]"
-                        >
-                          ใช้ยอดอัตโนมัติ
-                        </button>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#C2410C]">
-                        ฿
-                      </span>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={
-                          fuelOverrideInput !== null
-                            ? fuelOverrideInput
-                            : calculatedTripFuelCost > 0
-                              ? String(calculatedTripFuelCost)
-                              : ''
-                        }
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          if (/^\d*\.?\d*$/.test(next)) {
-                            setFuelOverrideInput(next);
-                          }
-                        }}
-                        placeholder="0"
-                        className="w-full rounded-xl border border-[#DFD2C3] bg-[#FFFBF5] py-2 pl-7 pr-3 text-sm font-bold tabular-nums text-[#2C1E16] outline-none focus:border-[#C2410C] focus:bg-white"
-                      />
-                    </div>
-                  </div>
                 </div>
               </div>
             </div>
