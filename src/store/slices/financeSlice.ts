@@ -572,8 +572,9 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
 
         for (const profit of sortedProfits) {
             if (remaining <= 0) break;
-            const deduct = Math.min(profit.amount, remaining);
-            const newAmount = Math.max(0, profit.amount - deduct);
+            const currentAmount = Number(profit.amount) || 0;
+            const deduct = Math.min(currentAmount, remaining);
+            const newAmount = Math.max(0, currentAmount - deduct);
 
             dbUpdates.push({ id: profit.id, amount: newAmount });
             stateUpdates[profit.id] = newAmount;
@@ -606,7 +607,7 @@ export const createFinanceSlice: StateCreator<AppState, [], [], FinanceSlice> = 
         const walletId = state.selectedWalletId;
         return state.unallocatedProfits
             .filter(p => walletId ? p.walletId === walletId : (!p.walletId || p.walletId === 'main'))
-            .reduce((sum, p) => sum + p.amount, 0);
+            .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
     },
     getUnallocatedByDate: (date) => {
         const state = get();

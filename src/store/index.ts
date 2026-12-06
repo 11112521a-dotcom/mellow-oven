@@ -132,15 +132,15 @@ export const useStore = create<AppState>()(
                     productId: s.product_id,
                     productName: s.product_name,
                     category: s.category,
-                    quantitySold: s.quantity_sold,
-                    pricePerUnit: s.price_per_unit,
-                    totalRevenue: s.total_revenue,
-                    costPerUnit: s.cost_per_unit,
-                    totalCost: s.total_cost,
-                    grossProfit: s.gross_profit,
+                    quantitySold: Number(s.quantity_sold) || 0,
+                    pricePerUnit: Number(s.price_per_unit) || 0,
+                    totalRevenue: Number(s.total_revenue) || 0,
+                    costPerUnit: Number(s.cost_per_unit) || 0,
+                    totalCost: Number(s.total_cost) || 0,
+                    grossProfit: Number(s.gross_profit) || 0,
                     variantId: s.variant_id,
                     variantName: s.variant_name,
-                    wasteQty: s.waste_qty || 0,
+                    wasteQty: Number(s.waste_qty) || 0,
                     weatherCondition: s.weather_condition || null
                 })) || [];
 
@@ -437,7 +437,7 @@ export const useStore = create<AppState>()(
                         unallocatedProfits: unallocatedProfitsData?.map(p => ({
                             id: p.id,
                             date: p.date,
-                            amount: p.amount,
+                            amount: Number(p.amount) || 0,
                             source: p.source,
                             walletId: p.wallet_id,
                             createdAt: p.created_at
@@ -625,13 +625,31 @@ export const useStore = create<AppState>()(
                 // Product Sales
                 supabase.channel('public:product_sales')
                     .on('postgres_changes', { event: '*', schema: 'public', table: 'product_sales' }, (payload) => {
+                        const mapCoercedSale = (row: Record<string, unknown>) => {
+                            const mapped = mapProductSaleLog(row);
+                            return {
+                                ...mapped,
+                                quantitySold: Number(mapped.quantitySold) || 0,
+                                pricePerUnit: Number(mapped.pricePerUnit) || 0,
+                                totalRevenue: Number(mapped.totalRevenue) || 0,
+                                costPerUnit: Number(mapped.costPerUnit) || 0,
+                                totalCost: Number(mapped.totalCost) || 0,
+                                grossProfit: Number(mapped.grossProfit) || 0,
+                                wasteQty: Number(mapped.wasteQty) || 0
+                            };
+                        };
+
                         if (payload.eventType === 'INSERT') {
                             set(state => {
                                 if (state.productSales.some(s => s.id === payload.new.id)) return state;
-                                return { productSales: [mapProductSaleLog(payload.new as any), ...state.productSales] };
+                                return { productSales: [mapCoercedSale(payload.new as Record<string, unknown>), ...state.productSales] };
                             });
                         } else if (payload.eventType === 'UPDATE') {
-                            set(state => ({ productSales: state.productSales.map(s => s.id === payload.new.id ? mapProductSaleLog(payload.new as any) : s) }));
+                            set(state => ({
+                                productSales: state.productSales.map(s =>
+                                    s.id === payload.new.id ? mapCoercedSale(payload.new as Record<string, unknown>) : s
+                                )
+                            }));
                         } else if (payload.eventType === 'DELETE') {
                             set(state => ({ productSales: state.productSales.filter(s => s.id !== payload.old.id) }));
                         }
