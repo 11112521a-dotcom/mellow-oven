@@ -1,17 +1,24 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useStore } from '@/src/store';
 import {
-  calculateEcosystemForecast,
+  calculateProfitMaxForecast,
   extractRealSalesFromEvidence,
+  type ForecastOutput,
+  type OptimizationMode,
+  type ProfitMaxForecastInput,
 } from '@/src/lib/forecasting';
-import type { ForecastOutput } from '@/src/lib/forecasting';
-import { forecasterEngine } from '@/src/lib/forecasting/forecasterEngine';
+import type { WeatherCondition } from '@/src/lib/forecasting/weatherAdjustment';
+import {
+  forecasterEngine,
+  type BatchForecastResultItem,
+} from '@/src/lib/forecasting/forecasterEngine';
 import {
   fetchWeatherForecast,
   type WeatherForecast,
 } from '@/src/lib/forecasting/weatherAPI';
 import {
   buildDailyProfitPlan,
+  computeMarketHistorySummary,
   isMarketSkippedOnDate,
   resolveScheduledMarketForDate,
 } from '@/src/lib/forecasting/profitPlanBuilder';
@@ -46,14 +53,38 @@ import { MarketScheduler } from './MarketScheduler';
 import { ProductionHeroSummary } from './ProductionHeroSummary';
 import { ProductionMenuGroupCard } from './ProductionMenuGroupCard';
 
-interface ForecastResult {
-  productId: string;
-  productName: string;
-  forecast: ForecastOutput;
-  error?: string;
+type PlannerTab = 'plan' | 'accuracy' | 'schedule';
+
+const OPTIMIZATION_MODE_STORAGE_KEY = 'mellow_oven_production_opt_mode';
+
+function loadStoredOptimizationMode(): OptimizationMode {
+  try {
+    const raw = localStorage.getItem(OPTIMIZATION_MODE_STORAGE_KEY);
+    if (raw === 'profit' || raw === 'balanced' || raw === 'low_waste') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors safely
+  }
+  return 'balanced';
 }
 
-type PlannerTab = 'plan' | 'accuracy' | 'schedule';
+function normalizeForecastWeather(weather: string): WeatherCondition {
+  switch (weather) {
+    case 'cloudy':
+      return 'cloudy';
+    case 'rain':
+      return 'rain';
+    case 'storm':
+      return 'storm';
+    case 'wind':
+      return 'cloudy';
+    case 'cold':
+    case 'sunny':
+    default:
+      return 'sunny';
+  }
+}
 
 function getTomorrowIsoDate(): string {
   const tomorrow = new Date();
@@ -82,12 +113,24 @@ export const ProductionPlanner: React.FC = () => {
   const [viewingMarketId, setViewingMarketId] = useState<string | null>(null);
 
   const [isCalculating, setIsCalculating] = useState(false);
-  const [results, setResults] = useState<ForecastResult[]>([]);
+  const [results, setResults] = useState<BatchForecastResultItem[]>([]);
   const [smartWeather, setSmartWeather] = useState<WeatherForecast | null>(null);
   const [isFetchingWeather, setIsFetchingWeather] = useState(false);
+  const [optimizationMode, setOptimizationMode] = useState<OptimizationMode>(
+    loadStoredOptimizationMode
+  );
   const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(
     () => new Set()
   );
+
+  // Persist user optimization mode preference safely
+  useEffect(() => {
+    try {
+      localStorage.setItem(OPTIMIZATION_MODE_STORAGE_KEY, optimizationMode);
+    } catch {
+      // Ignore storage quota errors safely
+    }
+  }, [optimizationMode]);
 
   // Track whether user manually picked a market for the currently selected date
   const userSelectedMarketRef = useRef(false);
@@ -193,7 +236,7 @@ export const ProductionPlanner: React.FC = () => {
     getMarketName,
   ]);
 
-  // Instant Smart/Ecosystem Forecast Calculation (no artificial delay)
+  // Instant Stochastic Profit-Max v4 Forecast Calculation (no artificial delay)
   const calculateForecasts = useCallback(async () => {
     if (products.length === 0 || isSkipped) {
       setIsCalculating(false);
@@ -203,8 +246,11 @@ export const ProductionPlanner: React.FC = () => {
     const runId = ++forecastRunIdRef.current;
     setIsCalculating(true);
 
-    const { productSales: latestSales, markets: latestMarkets } =
-      useStore.getState();
+    const {
+      productSales: latestSales,
+      markets: latestMarkets,
+      dailyInventory: latestDailyInventory,
+    } = useStore.getState();
 
     // Filter out consignment sales from regular market demand forecasting
     const consignmentMarketIds = new Set(
@@ -263,7 +309,8 @@ export const ProductionPlanner: React.FC = () => {
     }
 
     const marketName = getMarketName(selectedMarket);
-    const inputsToProcess = forecastItems.map((item) => ({
+    const normalizedWeather = normalizeForecastWeather(selectedWeather);
+    const inputsToProcess: ProfitMaxForecastInput[] = forecastItems.map((item) => ({
       product: item.variant
         ? { ...item.product, price: item.variant.price, cost: item.variant.cost }
         : item.product,
@@ -272,10 +319,10 @@ export const ProductionPlanner: React.FC = () => {
       marketId: selectedMarket,
       marketName,
       targetDate: selectedDate,
+      weatherCondition: normalizedWeather,
       productSales: regularMarketSales,
-      historicalForecasts: productionForecasts as any,
-      autoFetchWeather: false,
-      weatherCondition: selectedWeather as any,
+      dailyInventory: latestDailyInventory,
+      optimizationMode,
     }));
 
     try {
@@ -284,7 +331,7 @@ export const ProductionPlanner: React.FC = () => {
         true
       );
       if (forecastRunIdRef.current === runId) {
-        setResults(workerResults as unknown as ForecastResult[]);
+        setResults(workerResults);
       }
     } catch (error) {
       console.warn(
@@ -292,16 +339,16 @@ export const ProductionPlanner: React.FC = () => {
         error
       );
       try {
-        const fallbackResults = await Promise.all(
-          inputsToProcess.map(async (input, idx) => {
+        const fallbackResults: BatchForecastResultItem[] = inputsToProcess.map(
+          (input, idx) => {
             const item = forecastItems[idx];
-            const forecast = await calculateEcosystemForecast(input);
+            const forecast = calculateProfitMaxForecast(input);
             return {
               productId: item.id,
               productName: item.name,
               forecast,
             };
-          })
+          }
         );
         if (forecastRunIdRef.current === runId) {
           setResults(fallbackResults);
@@ -329,8 +376,9 @@ export const ProductionPlanner: React.FC = () => {
     selectedMarket,
     selectedWeather,
     selectedDate,
-    productionForecasts,
     productSales,
+    dailyInventory,
+    optimizationMode,
     isSkipped,
     getMarketName,
   ]);
@@ -338,6 +386,17 @@ export const ProductionPlanner: React.FC = () => {
   useEffect(() => {
     void calculateForecasts();
   }, [calculateForecasts]);
+
+  // Compute market history depth summary for regular (non-consignment) markets
+  const marketHistorySummary = useMemo(() => {
+    const consignmentMarketIds = new Set(
+      markets.filter((m) => m.type === 'consignment').map((m) => m.id)
+    );
+    const regularSales = productSales.filter(
+      (s) => !s.marketId || !consignmentMarketIds.has(s.marketId)
+    );
+    return computeMarketHistorySummary(regularSales, selectedMarket, markets);
+  }, [productSales, selectedMarket, markets]);
 
   // Build grouped Profit-Max daily plan
   const profitPlan = useMemo(
@@ -513,7 +572,12 @@ export const ProductionPlanner: React.FC = () => {
             totalExpectedProfit={profitPlan.totalExpectedProfit}
             totalExpectedRevenue={profitPlan.totalExpectedRevenue}
             totalExpectedCost={profitPlan.totalExpectedCost}
+            totalExpectedWaste={profitPlan.totalExpectedWaste}
+            expectedWasteRatePercent={profitPlan.expectedWasteRatePercent}
             activeMenuCount={profitPlan.activeMenuCount}
+            marketHistorySummary={marketHistorySummary}
+            optimizationMode={optimizationMode}
+            onOptimizationModeChange={setOptimizationMode}
           />
 
           {/* Menu Production Ledger (hidden when market day is marked as holiday/skipped) */}

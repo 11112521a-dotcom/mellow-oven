@@ -23,6 +23,33 @@ export { calculateSmartForecast, calculateBatchSmartForecasts } from './smartFor
 export { calculateEcosystemForecast } from './aiEcosystem';
 export type { SmartForecastInput, SmartForecastOutput, SmartForecastSummary } from './smartForecaster';
 
+// ============================================================
+// 🎯 Stochastic Profit-Max Engine v4.0 / v4.1 Exports
+// ============================================================
+import type { ProfitMaxTrace } from './profitMaxEngine';
+export {
+    calculateProfitMaxForecast,
+    DEFAULT_PROFIT_MAX_HYPERPARAMS,
+} from './profitMaxEngine';
+export type {
+    OptimizationMode,
+    ProfitMaxForecastInput,
+    ProfitMaxHyperparams,
+    ProfitMaxTrace,
+} from './profitMaxEngine';
+export {
+    runWalkForwardBacktest,
+    runSensitivityGrid,
+    DEFAULT_SENSITIVITY_CANDIDATES,
+} from './backtestBenchmark';
+export type {
+    BacktestSummary,
+    BacktestBenchmarkResult,
+    SensitivityGridCandidate,
+    SensitivityGridEntry,
+    SensitivityGridResult,
+} from './backtestBenchmark';
+
 export interface ForecastInput {
     marketId: string;
     marketName?: string;
@@ -84,6 +111,14 @@ export interface ForecastOutput {
 
     // 🆕 Auto-Seasonality Factors (Self-Learned)
     seasonalityFactors?: SeasonalityFactors;
+
+    // 🎯 Profit-Max Engine v4 Metadata
+    lastSoldDate?: string;
+    stockoutCount?: number;
+    expectedWasteRate?: number;
+    marketTotalVisits?: number;
+    optimizationMode?: 'profit' | 'balanced' | 'low_waste';
+    diagnostics?: ProfitMaxTrace;
 }
 
 // Thai Holidays

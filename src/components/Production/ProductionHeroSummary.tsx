@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import type { Market } from '@/types';
 import type { WeatherForecast } from '@/src/lib/forecasting/weatherAPI';
+import type { MarketHistorySummary } from '@/src/lib/forecasting/profitPlanBuilder';
+import type { OptimizationMode } from '@/src/lib/forecasting/profitMaxEngine';
 
 export interface ProductionHeroSummaryProps {
   selectedDate: string;
@@ -35,6 +37,11 @@ export interface ProductionHeroSummaryProps {
   totalExpectedRevenue: number;
   totalExpectedCost: number;
   activeMenuCount: number;
+  marketHistorySummary?: MarketHistorySummary;
+  totalExpectedWaste?: number;
+  expectedWasteRatePercent?: number;
+  optimizationMode?: OptimizationMode;
+  onOptimizationModeChange?: (mode: OptimizationMode) => void;
 }
 
 const THAI_WEEKDAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'] as const;
@@ -60,6 +67,15 @@ const WEATHER_OPTIONS = [
   { value: 'storm', label: 'พายุฝน' },
   { value: 'wind', label: 'ลมแรง' },
   { value: 'cold', label: 'อากาศเย็น' },
+] as const;
+
+const OPTIMIZATION_MODE_OPTIONS: readonly {
+  value: OptimizationMode;
+  label: string;
+}[] = [
+  { value: 'profit', label: 'ทำกำไรสูงสุด' },
+  { value: 'balanced', label: 'สมดุล' },
+  { value: 'low_waste', label: 'เน้นหมดเกลี้ยง' },
 ] as const;
 
 function parseLocalIsoDate(dateStr: string): Date | null {
@@ -113,6 +129,18 @@ function formatWholeBaht(amount: number): string {
   return `฿${safe.toLocaleString('th-TH')}`;
 }
 
+function formatThaiShortDayMonth(dateStr: string | null | undefined): string | null {
+  if (!dateStr) return null;
+  const parsed = parseLocalIsoDate(dateStr.slice(0, 10));
+  if (!parsed) return null;
+  return `${parsed.getDate()} ${THAI_SHORT_MONTHS[parsed.getMonth()]}`;
+}
+
+function formatCompactDecimal(value: number): string {
+  const safe = Number.isFinite(value) ? Math.max(0, Math.round(value * 10) / 10) : 0;
+  return safe.toLocaleString('th-TH', { maximumFractionDigits: 1 });
+}
+
 function WeatherGlyph({ condition }: { condition: string }) {
   const iconClass = 'h-4 w-4 shrink-0 text-[#B45309]';
   switch (condition) {
@@ -151,6 +179,11 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
   totalExpectedRevenue,
   totalExpectedCost,
   activeMenuCount,
+  marketHistorySummary,
+  totalExpectedWaste,
+  expectedWasteRatePercent,
+  optimizationMode = 'balanced',
+  onOptimizationModeChange,
 }) => {
   const dateInputId = useId();
   const marketSelectId = useId();
@@ -207,6 +240,51 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
     : 0;
   const isNegativeProfit = Number.isFinite(totalExpectedProfit) && totalExpectedProfit < 0;
 
+  const historyPill = useMemo(() => {
+    if (!marketHistorySummary) return null;
+    const { visitCount, lastSoldDate, isAllMarkets } = marketHistorySummary;
+    const lastDateLabel = formatThaiShortDayMonth(lastSoldDate);
+    const lastDateSuffix = lastDateLabel ? ` • ล่าสุด ${lastDateLabel}` : '';
+
+    if (visitCount <= 0) {
+      return {
+        label: 'ยังไม่มีประวัติขายตลาดนี้',
+        className: 'border-[#E7DDD1] bg-[#F6EFE6] text-[#7D6658]',
+      };
+    }
+    if (visitCount < 5) {
+      return {
+        label: `อ้างอิง ${visitCount.toLocaleString('th-TH')} ครั้ง (ข้อมูลยังน้อย)${lastDateSuffix}`,
+        className: 'border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]',
+      };
+    }
+    const baseText = isAllMarkets
+      ? `รวมทุกตลาด ${visitCount.toLocaleString('th-TH')} วันขาย`
+      : `อ้างอิง ${visitCount.toLocaleString('th-TH')} ครั้งในตลาดนี้`;
+    return {
+      label: `${baseText}${lastDateSuffix}`,
+      className: 'border-[#E7DDD1] bg-[#F6EFE6] text-[#5E4033]',
+    };
+  }, [marketHistorySummary]);
+
+  const wasteSummaryText = useMemo(() => {
+    if (typeof totalExpectedWaste !== 'number' || !Number.isFinite(totalExpectedWaste)) {
+      return null;
+    }
+    const safeWaste = Math.max(0, totalExpectedWaste);
+    const wasteQtyLabel =
+      safeWaste >= 10
+        ? Math.round(safeWaste).toLocaleString('th-TH')
+        : formatCompactDecimal(safeWaste);
+    const computedRate =
+      typeof expectedWasteRatePercent === 'number' && Number.isFinite(expectedWasteRatePercent)
+        ? Math.max(0, expectedWasteRatePercent)
+        : safeTotalQty > 0
+          ? Math.round((safeWaste / safeTotalQty) * 1000) / 10
+          : 0;
+    return `คาดเหลือ ~${wasteQtyLabel} ชิ้น (${formatCompactDecimal(computedRate)}%)`;
+  }, [totalExpectedWaste, expectedWasteRatePercent, safeTotalQty]);
+
   return (
     <section
       aria-label="สรุปแผนเตรียมขนมประจำวัน"
@@ -241,6 +319,14 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
             {scheduleStatus.tone === 'override' && (
               <span className="inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-medium text-[#92400E]">
                 {scheduleStatus.label}
+              </span>
+            )}
+
+            {historyPill && (
+              <span
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums ${historyPill.className}`}
+              >
+                {historyPill.label}
               </span>
             )}
           </div>
@@ -341,6 +427,7 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
             <p className="mt-1.5 text-sm tabular-nums text-[#7D6658]">
               ยอดขายคาด ~{formatWholeBaht(totalExpectedRevenue)} • ต้นทุน ~
               {formatWholeBaht(totalExpectedCost)}
+              {wasteSummaryText ? ` • ${wasteSummaryText}` : ''}
             </p>
           </div>
         </div>
@@ -438,6 +525,38 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
             </div>
           </div>
         </div>
+
+        {onOptimizationModeChange && (
+          <div className="mt-3 flex flex-col gap-1.5 border-t border-[#E7DDD1] pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-xs font-medium text-[#6B5548]">
+              แนวทางการเตรียมของ
+            </span>
+            <div
+              role="group"
+              aria-label="เลือกแนวทางการเตรียมของ"
+              className="grid grid-cols-3 gap-1.5 sm:inline-flex"
+            >
+              {OPTIMIZATION_MODE_OPTIONS.map((option) => {
+                const isSelected = optimizationMode === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => onOptimizationModeChange(option.value)}
+                    className={`min-h-[38px] cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${
+                      isSelected
+                        ? 'border-[#2C1E16] bg-[#2C1E16] text-[#FFFBF5]'
+                        : 'border-[#E7DDD1] bg-[#FFFBF5] text-[#5E4033] hover:bg-[#EFE4D6]'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

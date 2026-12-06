@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type {
   MarginTier,
@@ -45,14 +45,35 @@ function getProfitTextClass(amount: number): string {
   return 'text-[#047857]';
 }
 
+function formatCompactWaste(value: number): string {
+  const safe = Number.isFinite(value) ? Math.max(0, Math.round(value * 10) / 10) : 0;
+  return safe.toLocaleString('th-TH', { maximumFractionDigits: 1 });
+}
+
+function formatTraceQty(value: number): string {
+  const safe = Number.isFinite(value) ? Math.round(value * 10) / 10 : 0;
+  return safe.toLocaleString('th-TH', { maximumFractionDigits: 1 });
+}
+
+function formatTraceMultiplier(value: number): string {
+  const safe = Number.isFinite(value) ? value : 1;
+  return safe.toFixed(2);
+}
+
 interface VariantLedgerRowProps {
   variant: ProductionVariantPlan;
 }
 
 const VariantLedgerRow: React.FC<VariantLedgerRowProps> = ({ variant }) => {
+  const [showTrace, setShowTrace] = useState(false);
+  const traceId = useId();
+
   const safeQty = Number.isFinite(variant.recommendedQty)
     ? Math.max(0, Math.round(variant.recommendedQty))
     : 0;
+
+  const diag = variant.hasHistory ? variant.diagnostics : undefined;
+  const maxWastePct = diag ? Math.round(diag.maxWasteRate * 1000) / 10 : 0;
 
   return (
     <div className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-12 sm:items-center sm:gap-3 sm:px-6">
@@ -68,6 +89,35 @@ const VariantLedgerRow: React.FC<VariantLedgerRowProps> = ({ variant }) => {
         <p className="text-xs leading-relaxed text-[#6B5548] sm:text-[13px]">
           {variant.reasonText}
         </p>
+        {variant.hasHistory && (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] tabular-nums text-[#7D6658]">
+            <span>
+              จาก {variant.sampleVisits.toLocaleString('th-TH')} ครั้ง
+              {variant.stockoutVisits > 0
+                ? ` • หมดเกลี้ยง ${variant.stockoutVisits.toLocaleString('th-TH')} ครั้ง`
+                : ''}
+              {` • คาดเหลือ ~${formatCompactWaste(variant.expectedWaste)} ชิ้น`}
+            </span>
+
+            {diag && (
+              <button
+                type="button"
+                onClick={() => setShowTrace((v) => !v)}
+                aria-expanded={showTrace}
+                aria-controls={traceId}
+                className="inline-flex min-h-[26px] cursor-pointer items-center gap-0.5 rounded-md border border-[#E7DDD1] bg-[#F6EFE6] px-2 py-0.5 text-[11px] font-medium text-[#5E4033] transition-colors hover:border-[#D9C7B4] hover:bg-[#EFE4D6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309]"
+              >
+                <span>ดูวิธีคิด</span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`h-3 w-3 transition-transform duration-150 ${
+                    showTrace ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Qty & Expected Profit */}
@@ -99,6 +149,59 @@ const VariantLedgerRow: React.FC<VariantLedgerRowProps> = ({ variant }) => {
           )}
         </div>
       </div>
+
+      {/* Plain-Thai Trace Drawer (Collapsed by default) */}
+      {diag && showTrace && (
+        <div
+          id={traceId}
+          className="rounded-xl border border-[#E7DDD1] bg-[#F6EFE6] px-3.5 py-2.5 text-xs leading-relaxed text-[#5E4033] tabular-nums sm:col-span-12"
+        >
+          <ul className="space-y-1.5">
+            <li>
+              <span className="font-semibold text-[#2C1E16]">ฐานยอดขาย:</span>{' '}
+              ค่าเฉลี่ยถ่วงน้ำหนักล่าสุด {formatTraceQty(diag.rawWeightedMean)} ชิ้น
+              {diag.emUplift > 0.05 && (
+                <>
+                  {' '}
+                  → ชดเชยวันขายหมด +{formatTraceQty(diag.emUplift)} ชิ้น (เป็น{' '}
+                  {formatTraceQty(diag.emAdjustedMean)} ชิ้น)
+                </>
+              )}
+            </li>
+
+            <li>
+              <span className="font-semibold text-[#2C1E16]">
+                ตัวคูณสถานการณ์รวม ×{formatTraceMultiplier(diag.mCtx)}:
+              </span>{' '}
+              อากาศ ×{formatTraceMultiplier(diag.mWeather)} • วันเงินเดือนออก ×
+              {formatTraceMultiplier(diag.mPaydayEffective)} • แนวโน้มล่าสุด ×
+              {formatTraceMultiplier(diag.mTrendEffective)}
+              {diag.adverseWeatherDamping < 0.99 && ' (ลดแรงบวกช่วงฝน/พายุแล้ว)'}
+            </li>
+
+            <li>
+              <span className="font-semibold text-[#2C1E16]">
+                จุดเหมาะสมทำกำไร &amp; คุมของเหลือ:
+              </span>{' '}
+              จุดกำไรสูงสุด {diag.unconstrainedProfitQ.toLocaleString('th-TH')} ชิ้น
+              {diag.hitWasteGuardrail ? (
+                <>
+                  {' '}
+                  → ปรับลดเหลือ {diag.finalQ.toLocaleString('th-TH')} ชิ้น
+                  เพื่อคุมเพดานของเหลือ ≤{' '}
+                  {maxWastePct.toLocaleString('th-TH', { maximumFractionDigits: 1 })}%
+                </>
+              ) : (
+                <>
+                  {' '}
+                  → อยู่ในเกณฑ์ของเหลือ ≤{' '}
+                  {maxWastePct.toLocaleString('th-TH', { maximumFractionDigits: 1 })}%
+                </>
+              )}
+            </li>
+          </ul>
+        </div>
+      )}
     </div>
   );
 };
@@ -134,6 +237,12 @@ export const ProductionMenuGroupCard: React.FC<ProductionMenuGroupCardProps> = (
               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${tierStyle.badge}`}
             >
               {group.marginLabel}
+            </span>
+          )}
+
+          {group.hasHistory && group.sampleVisits > 0 && (
+            <span className="inline-flex items-center rounded-full border border-[#E7DDD1] bg-[#FFFBF5] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[#7D6658]">
+              จาก {group.sampleVisits.toLocaleString('th-TH')} ครั้ง
             </span>
           )}
         </div>

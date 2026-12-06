@@ -1,65 +1,109 @@
 // =============================================================================
-// 🚀 PRODUCTION FORECASTER — BACKGROUND WORKER
+// PRODUCTION FORECASTER — BACKGROUND WORKER (Engine v4)
 // =============================================================================
 
-import { calculateEcosystemForecast } from './aiEcosystem';
-import { calculateOptimalProduction } from './index';
-import { SmartForecastInput } from './smartForecaster';
-import { ProductionForecast } from './types';
-import { Variant } from '../../../types';
+import {
+  calculateOptimalProduction,
+  type ForecastInput,
+  type ForecastOutput,
+} from './index';
+import {
+  calculateProfitMaxForecast,
+  type ProfitMaxForecastInput,
+} from './profitMaxEngine';
+import type { Variant } from '../../../types';
 
-export type ForecasterWorkerRequest = {
-    type: 'RUN_FORECASTS';
-    payload: {
-        inputs: SmartForecastInput[];
-        smartMode: boolean;
-    };
-};
+export interface BatchForecastResultItem {
+  productId: string;
+  productName: string;
+  forecast: ForecastOutput;
+  error?: string;
+}
 
-export type ForecasterWorkerResponse = {
-    type: 'FORECASTS_RESULT' | 'ERROR';
-    requestId: string;
-    forecasts?: ProductionForecast[];
-    message?: string;
-};
+export interface ForecasterWorkerRequest {
+  type: 'RUN_FORECASTS';
+  payload: {
+    inputs: ProfitMaxForecastInput[];
+    smartMode: boolean;
+  };
+}
 
-self.onmessage = async (event: MessageEvent<{ requestId: string } & ForecasterWorkerRequest>) => {
-    const { requestId, type, payload } = event.data;
+export interface ForecasterWorkerResponse {
+  type: 'FORECASTS_RESULT' | 'ERROR';
+  requestId: string;
+  forecasts?: BatchForecastResultItem[];
+  message?: string;
+}
 
-    try {
-        if (type === 'RUN_FORECASTS') {
-            const forecasts = [];
-            for (const input of payload.inputs) {
-                try {
-                    let forecast;
-                    if (payload.smartMode) {
-                        forecast = await calculateEcosystemForecast(input);
-                    } else {
-                        forecast = await calculateOptimalProduction(input as any);
-                    }
-                    forecasts.push({
-                        productId: input.variantId || input.productId,
-                        productName: input.product?.name + (input.variantId ? ` - ${input.product?.variants?.find((v: Variant) => v.id === input.variantId)?.name}` : ''),
-                        forecast
-                    });
-                } catch (error) {
-                    console.error(`Failed to forecast ${input.productId}:`, error);
-                    forecasts.push({
-                        productId: input.variantId || input.productId,
-                        productName: input.product?.name,
-                        forecast: {},
-                        error: String(error)
-                    });
-                }
-            }
+function buildItemDisplayName(input: ProfitMaxForecastInput): string {
+  const baseName = input.product?.name || input.productId;
+  if (!input.variantId) return baseName;
+  const variantName = input.product?.variants?.find(
+    (v: Variant) => v.id === input.variantId
+  )?.name;
+  return variantName ? `${baseName} - ${variantName}` : baseName;
+}
 
-            self.postMessage({
-                type: 'FORECASTS_RESULT',
-                requestId,
-                forecasts
-            });
+self.onmessage = async (
+  event: MessageEvent<{ requestId: string } & ForecasterWorkerRequest>
+) => {
+  const { requestId, type, payload } = event.data;
+
+  try {
+    if (type === 'RUN_FORECASTS') {
+      const forecasts: BatchForecastResultItem[] = [];
+
+      for (const input of payload.inputs) {
+        const itemId = input.variantId || input.productId;
+        const itemName = buildItemDisplayName(input);
+
+        try {
+          let forecast: ForecastOutput;
+          if (payload.smartMode) {
+            forecast = calculateProfitMaxForecast(input);
+          } else {
+            const legacyInput: ForecastInput = {
+              productId: input.productId,
+              variantId: input.variantId,
+              marketId: input.marketId,
+              marketName: input.marketName,
+              weatherForecast: input.weatherCondition,
+              product: input.product,
+              productSales: input.productSales,
+              targetDate: input.targetDate,
+            };
+            forecast = await calculateOptimalProduction(legacyInput);
+          }
+
+          forecasts.push({
+            productId: itemId,
+            productName: itemName,
+            forecast,
+          });
+        } catch (error) {
+          console.error(`Failed to forecast ${input.productId}:`, error);
+          forecasts.push({
+            productId: itemId,
+            productName: itemName,
+            forecast: {} as ForecastOutput,
+            error: String(error),
+          });
         }
-    } catch (err) {
-        self.postMessage({ type: 'ERROR', requestId, message: String(err) });
+      }
+
+      const response: ForecasterWorkerResponse = {
+        type: 'FORECASTS_RESULT',
+        requestId,
+        forecasts,
+      };
+      self.postMessage(response);
     }
+  } catch (err) {
+    const errorResponse: ForecasterWorkerResponse = {
+      type: 'ERROR',
+      requestId,
+      message: String(err),
+    };
+    self.postMessage(errorResponse);
+  }
 };

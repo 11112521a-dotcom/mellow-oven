@@ -14,30 +14,83 @@ export function factorial(n: number): number {
     return result;
 }
 
+const LANCZOS_G = 7;
+const LANCZOS_COEFFS = [
+    0.99999999999980993,
+    676.5203681218851,
+    -1259.1392167224028,
+    771.32342877765313,
+    -176.61502916214059,
+    12.507343278686905,
+    -0.13857109526572012,
+    9.9843695780195716e-6,
+    1.5056327351493116e-7
+];
+const HALF_LOG_2PI = 0.5 * Math.log(2 * Math.PI);
+
 /**
- * Poisson Probability Mass Function: P(X = k)
- * P(X = k) = (λ^k × e^(-λ)) / k!
+ * Log Gamma Function using Lanczos approximation directly in log-space.
+ * Numerically stable for arbitrarily large z > 0 without overflowing at z > 170.
  */
-export function poissonPMF(k: number, lambda: number): number {
-    if (k < 0 || lambda <= 0) return 0;
-    return (Math.pow(lambda, k) * Math.exp(-lambda)) / factorial(k);
+export function logGamma(z: number): number {
+    if (Number.isNaN(z) || !Number.isFinite(z) || z <= 0) return Infinity;
+
+    if (z < 0.5) {
+        const sinVal = Math.sin(Math.PI * z);
+        if (sinVal <= 0) return Infinity;
+        return Math.log(Math.PI) - Math.log(sinVal) - logGamma(1 - z);
+    }
+
+    const zm1 = z - 1;
+    let x = LANCZOS_COEFFS[0];
+    for (let i = 1; i < LANCZOS_COEFFS.length; i++) {
+        x += LANCZOS_COEFFS[i] / (zm1 + i);
+    }
+    const t = zm1 + LANCZOS_G + 0.5;
+    const result = HALF_LOG_2PI + (zm1 + 0.5) * Math.log(t) - t + Math.log(x);
+    return Number.isFinite(result) ? result : Infinity;
 }
 
 /**
- * Poisson Cumulative Distribution Function: P(X ≤ k)
+ * Poisson Probability Mass Function in log-space: P(X = k)
+ * P(X = k) = exp(k * ln(lambda) - lambda - ln(Gamma(k + 1)))
+ */
+export function poissonPMF(k: number, lambda: number): number {
+    if (!Number.isFinite(k) || !Number.isFinite(lambda)) return 0;
+    if (k < 0 || !Number.isInteger(k)) return 0;
+    if (lambda < 0) return 0;
+    if (lambda === 0) return k === 0 ? 1 : 0;
+
+    const logProb = k * Math.log(lambda) - lambda - logGamma(k + 1);
+    if (!Number.isFinite(logProb)) return 0;
+
+    const prob = Math.exp(logProb);
+    return Number.isFinite(prob) ? prob : 0;
+}
+
+/**
+ * Poisson Cumulative Distribution Function in log-space: P(X ≤ k)
  */
 export function poissonCDF(k: number, lambda: number): number {
-    if (k < 0) return 0;
-    if (lambda <= 0) return 1;
+    if (!Number.isFinite(k) || k < 0) return 0;
+    if (!Number.isFinite(lambda) || lambda <= 0) return 1;
 
+    const targetK = Math.floor(k);
+    const upperTailCap = Math.ceil(lambda + 12 * Math.sqrt(lambda) + 20);
+    if (targetK >= upperTailCap) return 1;
+
+    const maxK = Math.min(targetK, upperTailCap, 20000);
     let cdf = 0;
-    const maxK = Math.min(k, Math.floor(lambda + 10 * Math.sqrt(lambda)));
 
     for (let i = 0; i <= maxK; i++) {
-        cdf += poissonPMF(i, lambda);
+        const pmf = poissonPMF(i, lambda);
+        cdf += pmf;
+        if (i > lambda && pmf < 1e-15 && cdf > 0.999999999999) {
+            break;
+        }
     }
 
-    return Math.min(cdf, 1);
+    return Math.max(0, Math.min(cdf, 1));
 }
 
 /**
@@ -154,113 +207,66 @@ export function calculateVariance(data: number[]): number {
 }
 
 /**
- * Gamma Function (Approximation using Lanczos approximation)
- * Needed for Negative Binomial calculations
- * SAFETY: Returns Infinity for very large z to prevent calculation errors
- */
-function gamma(z: number): number {
-    // SAFETY: Guard against invalid inputs
-    if (isNaN(z) || !isFinite(z)) return NaN;
-
-    // SAFETY: Large z causes overflow - return Infinity gracefully
-    if (z > 170) return Infinity;
-    if (z <= 0 && Number.isInteger(z)) return Infinity; // Poles at non-positive integers
-
-    if (z < 0.5) return Math.PI / (Math.sin(Math.PI * z) * gamma(1 - z));
-    z -= 1;
-    let x = 0.99999999999980993;
-    const c = [
-        676.5203681218851, -1259.1392167224028, 771.32342877765313,
-        -176.61502916214059, 12.507343278686905, -0.13857109526572012,
-        9.9843695780195716e-6, 1.5056327351493116e-7
-    ];
-    for (let i = 0; i < c.length; i++) {
-        x += c[i] / (z + i + 1);
-    }
-    const t = z + c.length - 0.5;
-    const result = Math.sqrt(2 * Math.PI) * Math.pow(t, z + 0.5) * Math.exp(-t) * x;
-
-    // SAFETY: Guard against NaN/Infinity propagation
-    return isFinite(result) ? result : Infinity;
-}
-
-/**
- * Log Gamma Function
- * SAFETY: Returns safe values for edge cases
- */
-function logGamma(z: number): number {
-    // SAFETY: Guard against invalid inputs
-    if (isNaN(z) || !isFinite(z) || z <= 0) return Infinity;
-
-    const g = gamma(z);
-    if (!isFinite(g) || g <= 0) return Infinity;
-
-    return Math.log(g);
-}
-
-/**
- * Negative Binomial Probability Mass Function
- * P(X = k) = Gamma(k + r) / (k! * Gamma(r)) * p^r * (1-p)^k
+ * Negative Binomial Probability Mass Function in log-space
+ * P(X = k) = exp(lnGamma(k + r) - lnGamma(k + 1) - lnGamma(r) + r*ln(p) + k*ln(1-p))
  * SAFETY: Returns 0 for invalid parameters instead of NaN
  */
 export function negativeBinomialPMF(k: number, r: number, p: number): number {
-    // SAFETY: Validate all parameters
     if (k < 0 || !Number.isInteger(k)) return 0;
-    if (r <= 0 || !isFinite(r) || isNaN(r)) return 0;
-    if (p <= 0 || p >= 1 || !isFinite(p) || isNaN(p)) return 0;
+    if (r <= 0 || !Number.isFinite(r)) return 0;
+    if (p <= 0 || p >= 1 || !Number.isFinite(p)) return 0;
 
-    // SAFETY: For very large r, fall back to normal approximation
-    if (r > 500) {
-        // Use normal approximation: mean = r(1-p)/p, var = r(1-p)/p²
-        const mean = r * (1 - p) / p;
+    // Normal approximation guard only for extreme r > 5000
+    if (r > 5000) {
+        const mean = (r * (1 - p)) / p;
         const std = Math.sqrt(r * (1 - p)) / p;
+        if (std <= 0 || !Number.isFinite(std)) return 0;
         const z = (k - mean) / std;
-        return Math.exp(-0.5 * z * z) / (std * Math.sqrt(2 * Math.PI));
+        const approx = Math.exp(-0.5 * z * z) / (std * Math.sqrt(2 * Math.PI));
+        return Number.isFinite(approx) ? approx : 0;
     }
 
-    // Use log-gamma to avoid overflow with large factorials
-    const logProb = logGamma(k + r) - logGamma(k + 1) - logGamma(r) +
-        r * Math.log(p) + k * Math.log(1 - p);
+    const logProb =
+        logGamma(k + r) -
+        logGamma(k + 1) -
+        logGamma(r) +
+        r * Math.log(p) +
+        k * Math.log(1 - p);
 
-    // SAFETY: Check for overflow/underflow
-    if (!isFinite(logProb) || isNaN(logProb)) return 0;
+    if (!Number.isFinite(logProb)) return 0;
 
     const result = Math.exp(logProb);
-    return isFinite(result) ? result : 0;
+    return Number.isFinite(result) ? result : 0;
 }
 
 /**
- * Negative Binomial Cumulative Distribution Function
- * SAFETY: Includes NaN guard and early termination for convergence
+ * Negative Binomial Cumulative Distribution Function in log-space
+ * SAFETY: Includes NaN guard, iteration cap, and right-tail convergence exit
  */
 export function negativeBinomialCDF(k: number, r: number, p: number): number {
-    // SAFETY: Validate parameters
-    if (k < 0) return 0;
-    if (r <= 0 || !isFinite(r) || isNaN(r)) return 0.5; // Safe fallback
-    if (p <= 0 || p >= 1 || !isFinite(p) || isNaN(p)) return 0.5; // Safe fallback
+    if (!Number.isFinite(k) || k < 0) return 0;
+    if (r <= 0 || !Number.isFinite(r)) return 0.5;
+    if (p <= 0 || p >= 1 || !Number.isFinite(p)) return 0.5;
 
+    const targetK = Math.floor(k);
+    const mean = (r * (1 - p)) / p;
+    const std = Math.sqrt(r * (1 - p)) / p;
+    const upperTailCap = Math.ceil(mean + 14 * std + 25);
+    if (targetK >= upperTailCap) return 1;
+
+    const maxIterations = Math.min(targetK, upperTailCap, 20000);
     let cdf = 0;
-    let prevCdf = 0;
-
-    // SAFETY: Limit iterations and check for convergence
-    const maxIterations = Math.min(k, 10000);
 
     for (let i = 0; i <= maxIterations; i++) {
         const pmf = negativeBinomialPMF(i, r, p);
         cdf += pmf;
 
-        // SAFETY: Early termination when CDF converges (pmf becomes negligible)
-        if (i > k * 0.5 && pmf < 1e-10 && Math.abs(cdf - prevCdf) < 1e-12) {
+        if (i > mean && pmf < 1e-13 && cdf > 0.999999999) {
             break;
         }
-        prevCdf = cdf;
-
-        // SAFETY: Break if we've exceeded the target k
-        if (i >= k) break;
     }
 
-    // SAFETY: Ensure result is in valid range
-    if (isNaN(cdf) || !isFinite(cdf)) return 0.5;
+    if (!Number.isFinite(cdf)) return 0.5;
     return Math.max(0, Math.min(cdf, 1));
 }
 

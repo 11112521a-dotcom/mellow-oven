@@ -1,7 +1,22 @@
-import type { Market, MarketSchedule, MarketTripLog, Product, Variant } from '@/types';
-import type { ForecastOutput } from './index';
+import type {
+  Market,
+  MarketSchedule,
+  MarketTripLog,
+  Product,
+  ProductSaleLog,
+  Variant,
+} from '@/types';
+import type { ForecastOutput, ProfitMaxTrace } from './index';
 
 export type MarginTier = 'high' | 'balanced' | 'thin';
+
+export interface MarketHistorySummary {
+  visitCount: number;
+  lastSoldDate: string | null;
+  primaryWeekdayLabel: string | null;
+  marketName: string;
+  isAllMarkets: boolean;
+}
 
 export interface ProductionVariantPlan {
   itemId: string;
@@ -21,6 +36,10 @@ export interface ProductionVariantPlan {
   reasonText: string;
   hasHistory: boolean;
   confidenceLevel: 'high' | 'medium' | 'low' | 'none';
+  sampleVisits: number;
+  stockoutVisits: number;
+  lastSoldDate?: string;
+  diagnostics?: ProfitMaxTrace;
 }
 
 export interface ProductionMenuGroupPlan {
@@ -31,6 +50,7 @@ export interface ProductionMenuGroupPlan {
   totalExpectedProfit: number;
   totalExpectedRevenue: number;
   totalExpectedCost: number;
+  totalExpectedWaste: number;
   avgMarginPercent: number;
   marginTier: MarginTier;
   marginLabel: string;
@@ -38,6 +58,8 @@ export interface ProductionMenuGroupPlan {
   hasVariants: boolean;
   variants: ProductionVariantPlan[];
   hasHistory: boolean;
+  sampleVisits: number;
+  stockoutVisits: number;
 }
 
 export interface DailyProfitPlanSummary {
@@ -46,6 +68,8 @@ export interface DailyProfitPlanSummary {
   totalExpectedProfit: number;
   totalExpectedRevenue: number;
   totalExpectedCost: number;
+  totalExpectedWaste: number;
+  expectedWasteRatePercent: number;
   activeMenuCount: number;
   noDataMenuCount: number;
 }
@@ -240,6 +264,8 @@ export function buildDailyProfitPlan(params: {
       totalExpectedProfit: 0,
       totalExpectedRevenue: 0,
       totalExpectedCost: 0,
+      totalExpectedWaste: 0,
+      expectedWasteRatePercent: 0,
       activeMenuCount: 0,
       noDataMenuCount: 0,
     };
@@ -323,6 +349,16 @@ export function buildDailyProfitPlan(params: {
     const confidenceLevel: ProductionVariantPlan['confidenceLevel'] = hasHistory
       ? forecast.confidenceLevel || 'low'
       : 'none';
+    const sampleVisits = hasHistory
+      ? Math.max(0, Math.round(finiteOr(forecast.dataPoints, 0)))
+      : 0;
+    const stockoutVisits = hasHistory
+      ? Math.max(0, Math.round(finiteOr(forecast.stockoutCount, 0)))
+      : 0;
+    const lastSoldDate =
+      hasHistory && typeof forecast.lastSoldDate === 'string' && forecast.lastSoldDate.trim()
+        ? forecast.lastSoldDate.trim()
+        : undefined;
 
     const reasonText = hasHistory
       ? buildHumanReason({
@@ -352,6 +388,10 @@ export function buildDailyProfitPlan(params: {
       reasonText,
       hasHistory,
       confidenceLevel,
+      sampleVisits,
+      stockoutVisits,
+      ...(lastSoldDate ? { lastSoldDate } : {}),
+      ...(hasHistory && forecast.diagnostics ? { diagnostics: forecast.diagnostics } : {}),
     };
   };
 
@@ -396,7 +436,16 @@ export function buildDailyProfitPlan(params: {
     const totalExpectedCost = roundTo2Decimals(
       variantPlans.reduce((sum, v) => sum + v.expectedCost, 0)
     );
+    const totalExpectedWaste = roundTo2Decimals(
+      variantPlans.reduce((sum, v) => sum + v.expectedWaste, 0)
+    );
     const groupHasHistory = variantPlans.some((v) => v.hasHistory);
+    const sampleVisits = hasVariants
+      ? variantPlans.reduce((max, v) => Math.max(max, v.sampleVisits), 0)
+      : variantPlans[0].sampleVisits;
+    const stockoutVisits = hasVariants
+      ? variantPlans.reduce((max, v) => Math.max(max, v.stockoutVisits), 0)
+      : variantPlans[0].stockoutVisits;
 
     const avgMarginPercent = roundTo1Decimal(
       totalRecommendedQty > 0
@@ -432,6 +481,7 @@ export function buildDailyProfitPlan(params: {
       totalExpectedProfit,
       totalExpectedRevenue,
       totalExpectedCost,
+      totalExpectedWaste,
       avgMarginPercent,
       marginTier,
       marginLabel,
@@ -439,6 +489,8 @@ export function buildDailyProfitPlan(params: {
       hasVariants,
       variants: variantPlans,
       hasHistory: groupHasHistory,
+      sampleVisits,
+      stockoutVisits,
     });
   }
 
@@ -464,6 +516,11 @@ export function buildDailyProfitPlan(params: {
   const totalExpectedCost = roundTo2Decimals(
     groups.reduce((sum, g) => sum + g.totalExpectedCost, 0)
   );
+  const totalExpectedWaste = roundTo2Decimals(
+    groups.reduce((sum, g) => sum + g.totalExpectedWaste, 0)
+  );
+  const expectedWasteRatePercent =
+    totalQty > 0 ? roundTo1Decimal((totalExpectedWaste / totalQty) * 100) : 0;
   const activeMenuCount = groups.filter((g) => g.hasHistory).length;
   const noDataMenuCount = groups.filter((g) => !g.hasHistory).length;
 
@@ -473,8 +530,100 @@ export function buildDailyProfitPlan(params: {
     totalExpectedProfit,
     totalExpectedRevenue,
     totalExpectedCost,
+    totalExpectedWaste,
+    expectedWasteRatePercent,
     activeMenuCount,
     noDataMenuCount,
+  };
+}
+
+function normalizeMarketName(name: string | undefined | null): string {
+  return (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function computeMarketHistorySummary(
+  productSales: ProductSaleLog[],
+  selectedMarketId: string,
+  markets: Market[]
+): MarketHistorySummary {
+  const trimmedMarketId = (selectedMarketId || '').trim();
+  const isAllMarkets = trimmedMarketId.length === 0;
+  const safeMarkets = Array.isArray(markets) ? markets : [];
+  const safeSales = Array.isArray(productSales) ? productSales : [];
+
+  const selectedMarket = isAllMarkets
+    ? undefined
+    : safeMarkets.find((m) => m.id === trimmedMarketId);
+  const marketName = isAllMarkets
+    ? 'ทุกตลาด'
+    : selectedMarket?.name || trimmedMarketId;
+
+  const consignmentMarketIds = new Set(
+    safeMarkets.filter((m) => m.type === 'consignment').map((m) => m.id)
+  );
+  const selectedMarketNormName = normalizeMarketName(selectedMarket?.name);
+
+  const uniqueDates = new Set<string>();
+
+  for (const sale of safeSales) {
+    if (!sale || !sale.saleDate) continue;
+    const qty = finiteOr(Number(sale.quantitySold), 0);
+    if (qty <= 0) continue;
+
+    if (isAllMarkets) {
+      if (sale.marketId && consignmentMarketIds.has(sale.marketId)) {
+        continue;
+      }
+    } else {
+      const idMatches = sale.marketId === trimmedMarketId;
+      const nameMatches =
+        Boolean(selectedMarketNormName) &&
+        normalizeMarketName(sale.marketName) === selectedMarketNormName;
+      if (!idMatches && !nameMatches) {
+        continue;
+      }
+    }
+
+    const dateKey = sale.saleDate.trim().slice(0, 10);
+    if (dateKey.length === 10) {
+      uniqueDates.add(dateKey);
+    }
+  }
+
+  const sortedDates = Array.from(uniqueDates).sort();
+  const visitCount = sortedDates.length;
+  const lastSoldDate = visitCount > 0 ? sortedDates[visitCount - 1] : null;
+
+  let primaryWeekdayLabel: string | null = null;
+  if (visitCount > 0) {
+    const weekdayCounts = new Map<number, number>();
+    for (const dateKey of sortedDates) {
+      const dow = parseDayOfWeek(dateKey);
+      if (dow !== null) {
+        weekdayCounts.set(dow, (weekdayCounts.get(dow) ?? 0) + 1);
+      }
+    }
+
+    let bestDay: number | null = null;
+    let bestCount = -1;
+    for (const [day, count] of weekdayCounts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestDay = day;
+      }
+    }
+
+    if (bestDay !== null) {
+      primaryWeekdayLabel = `วัน${THAI_DAY_NAMES[bestDay]}`;
+    }
+  }
+
+  return {
+    visitCount,
+    lastSoldDate,
+    primaryWeekdayLabel,
+    marketName,
+    isAllMarkets,
   };
 }
 
