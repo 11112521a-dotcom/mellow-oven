@@ -12,8 +12,8 @@ import { useStore } from '@/src/store';
 import { X, FileText, Calendar, Download, TrendingUp, Store, Package, BarChart3, Printer } from 'lucide-react';
 import { formatCurrency } from '@/src/lib/utils';
 import { numberToBahtText } from '@/src/utils/bahtText';
-// Titan Analytics (Replaced by Oracle Core)
-import { runOracle, OraclePattern } from '@/src/lib/oracle/oracleEngine';
+// Oracle Core v3 Analytics
+import { runOracleSuite, type OraclePattern } from '@/src/lib/oracle/oracleEngine';
 import { OracleInsightCard } from '../SalesReport/OracleInsightCard';
 
 interface DetailedSalesReportModalProps {
@@ -31,7 +31,7 @@ const weatherIcons: Record<string, string> = {
 };
 
 export const DetailedSalesReportModal: React.FC<DetailedSalesReportModalProps> = ({ isOpen, onClose, defaultMarketId = 'all' }) => {
-    const { productSales, fetchProductSales, markets, shopInfo, products, externalShops } = useStore();
+    const { productSales, fetchProductSales, markets, shopInfo, products, externalShops, dailyInventory } = useStore();
     const [selectedMarketId, setSelectedMarketId] = useState<string>(defaultMarketId);
 
     // Sync selected market when modal opens or defaults change
@@ -49,18 +49,24 @@ export const DetailedSalesReportModal: React.FC<DetailedSalesReportModalProps> =
     const [toDate, setToDate] = useState(today);
     const [isPrinting, setIsPrinting] = useState(false); // #15: Idempotency
 
-    // Oracle Core State
+    // Oracle Core v3 State
     const [oraclePatterns, setOraclePatterns] = useState<OraclePattern[]>([]);
+    const [oracleMeta, setOracleMeta] = useState({
+        analyzedSkuCount: 0,
+        verifiedCount: 0,
+        earlySignalCount: 0,
+    });
     const [isOracleLoading, setIsOracleLoading] = useState(false);
 
-    // Run Oracle on Top Products
+    // Run Oracle Core v3 Suite when modal is open
     useEffect(() => {
         if (!isOpen || productSales.length === 0) return;
+
+        let cancelled = false;
 
         const runAnalysis = async () => {
             setIsOracleLoading(true);
             try {
-                // Filter sales for the selected market & date range
                 const relevantSales = productSales.filter(s => {
                     const dateMatch = s.saleDate >= fromDate && s.saleDate <= toDate;
                     const marketMatch = selectedMarketId === 'all' || s.marketId === selectedMarketId;
@@ -68,52 +74,48 @@ export const DetailedSalesReportModal: React.FC<DetailedSalesReportModalProps> =
                 });
 
                 if (relevantSales.length === 0) {
-                    setOraclePatterns([]);
+                    if (!cancelled) {
+                        setOraclePatterns([]);
+                        setOracleMeta({ analyzedSkuCount: 0, verifiedCount: 0, earlySignalCount: 0 });
+                    }
                     return;
                 }
 
-                // 1. Identify Top Products (Limit to Top 5 for performance)
-                const productRevenueMap = new Map<string, number>();
-                relevantSales.forEach(s => {
-                    const rev = productRevenueMap.get(s.productId) || 0;
-                    productRevenueMap.set(s.productId, rev + s.totalRevenue);
+                const res = await runOracleSuite({
+                    allSales: relevantSales,
+                    dailyInventory,
+                    markets,
+                    selectedMarketId: selectedMarketId === 'all' ? undefined : selectedMarketId,
                 });
-                const topProductIds = Array.from(productRevenueMap.entries())
-                    .sort((a, b) => b[1] - a[1])
-                    .slice(0, 5)
-                    .map(e => e[0]);
 
-                // 2. Run Oracle for each top product
-                const allPatterns: OraclePattern[] = [];
-
-                for (const pid of topProductIds) {
-                    const productHistory = relevantSales.filter(s => s.productId === pid);
-                    const product = products.find(p => p.id === pid);
-
-                    if (product && productHistory.length > 5) { // Min data check
-                        const patterns = await runOracle(
-                            product.name,
-                            pid,
-                            productHistory,
-                            relevantSales // Context
-                        );
-                        allPatterns.push(...patterns);
-                    }
+                if (!cancelled) {
+                    setOraclePatterns(res.patterns);
+                    setOracleMeta({
+                        analyzedSkuCount: res.analyzedSkuCount,
+                        verifiedCount: res.verifiedCount,
+                        earlySignalCount: res.earlySignalCount,
+                    });
                 }
-
-                // 3. Set Results (Sort by Lift Impact)
-                setOraclePatterns(allPatterns.sort((a, b) => Math.abs(b.metrics.lift) - Math.abs(a.metrics.lift)));
             } catch (error) {
-                console.error("Oracle Analysis Failed:", error);
+                if (!cancelled) {
+                    console.error('Oracle Analysis Failed:', error);
+                }
             } finally {
-                setIsOracleLoading(false);
+                if (!cancelled) {
+                    setIsOracleLoading(false);
+                }
             }
         };
 
-        // Debounce slightly to allow UI to settle
-        const timer = setTimeout(runAnalysis, 500);
-        return () => clearTimeout(timer);
-    }, [isOpen, productSales, products, selectedMarketId, fromDate, toDate]);
+        const timer = setTimeout(() => {
+            void runAnalysis();
+        }, 300);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [isOpen, productSales, dailyInventory, markets, selectedMarketId, fromDate, toDate]);
 
     // #22: ESC key to dismiss modal
     useEffect(() => {
@@ -820,9 +822,14 @@ export const DetailedSalesReportModal: React.FC<DetailedSalesReportModalProps> =
 
                 {/* Content */}
                 <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                    {/* Titan Analytics Insights */}
-                    {/* Titan Analytics Insights -> Replaced by Oracle Core */}
-                    <OracleInsightCard patterns={oraclePatterns} isLoading={isOracleLoading} />
+                    {/* Oracle Core v3 Insights */}
+                    <OracleInsightCard
+                        patterns={oraclePatterns}
+                        isLoading={isOracleLoading}
+                        analyzedSkuCount={oracleMeta.analyzedSkuCount}
+                        verifiedCount={oracleMeta.verifiedCount}
+                        earlySignalCount={oracleMeta.earlySignalCount}
+                    />
 
                     {/* Summary Cards */}
                     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">

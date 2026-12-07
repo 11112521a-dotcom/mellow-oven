@@ -1,19 +1,34 @@
 // =============================================================================
-// 🔮 ORACLE ENGINE — PROXY LAYER v2.0
+// 🔮 ORACLE ENGINE — PROXY LAYER v3.0
 // =============================================================================
-// This file is the PUBLIC API for the Oracle Core.
-// It spawns a Web Worker and routes all heavy computation there,
-// keeping the main UI thread completely free.
+// Public API for Oracle Core v3.
+// Routes heavy computation to a singleton Web Worker and clears all timers cleanly.
 // =============================================================================
 
-import { ProductSaleLog } from '@/types';
+import type { DailyInventory, Market, ProductSaleLog } from '@/types';
+import type {
+  OraclePattern,
+  MarketTitan,
+  OracleSuiteInput,
+  OracleSuiteResult,
+} from './oracleCoreV3';
+import type { OracleWorkerRequest, OracleWorkerResponse } from './oracle.worker';
 
-// Re-export types for consumers (no change to import paths)
-export type { OraclePattern, MarketTitan } from './oracle.worker';
+// Re-export v3 types directly from pure core
+export type {
+  OracleReliabilityTier,
+  OraclePatternType,
+  OraclePatternMetrics,
+  OraclePattern,
+  MarketTitan,
+  OracleSuiteInput,
+  OracleSuiteResult,
+} from './oracleCoreV3';
 
 type PendingRequest = {
-    resolve: (result: any) => void;
-    reject: (err: Error) => void;
+  resolve: (result: unknown) => void;
+  reject: (err: Error) => void;
+  timeoutId: ReturnType<typeof setTimeout>;
 };
 
 // ─── Singleton Worker (created once, reused) ─────────────────────────────────
@@ -21,104 +36,160 @@ let _worker: Worker | null = null;
 const _pending = new Map<string, PendingRequest>();
 
 function getWorker(): Worker {
-    if (!_worker) {
-        // Vite's `?worker` import pattern — resolved at build time
-        _worker = new Worker(new URL('./oracle.worker.ts', import.meta.url), { type: 'module' });
+  if (!_worker) {
+    _worker = new Worker(new URL('./oracle.worker.ts', import.meta.url), {
+      type: 'module',
+    });
 
-        _worker.onmessage = (event: MessageEvent) => {
-            const { type, requestId, patterns, titans, message } = event.data;
-            const pending = _pending.get(requestId);
-            if (!pending) return;
-            _pending.delete(requestId);
-            if (type === 'ERROR') {
-                pending.reject(new Error(message));
-            } else if (type === 'MARKET_TITANS_RESULT') {
-                pending.resolve(titans ?? []);
-            } else {
-                pending.resolve(patterns ?? []);
-            }
-        };
+    _worker.onmessage = (event: MessageEvent<OracleWorkerResponse>) => {
+      const data = event.data;
+      const pending = _pending.get(data.requestId);
+      if (!pending) return;
 
-        _worker.onerror = (err) => {
-            console.error('[Oracle Worker] Uncaught error:', err);
-            // Reject all pending requests
-            _pending.forEach(p => p.reject(new Error(err.message)));
-            _pending.clear();
-            _worker = null; // Reset so next call recreates it
-        };
-    }
-    return _worker;
+      clearTimeout(pending.timeoutId);
+      _pending.delete(data.requestId);
+
+      if (data.type === 'ERROR') {
+        pending.reject(new Error(data.message));
+      } else if (data.type === 'MARKET_TITANS_RESULT') {
+        pending.resolve(data.titans ?? []);
+      } else if (data.type === 'ORACLE_SUITE_RESULT') {
+        pending.resolve(data.suite);
+      } else {
+        pending.resolve(data.patterns ?? []);
+      }
+    };
+
+    _worker.onerror = (err) => {
+      console.error('[Oracle Worker] Uncaught error:', err);
+      _pending.forEach((p) => {
+        clearTimeout(p.timeoutId);
+        p.reject(new Error(err.message || 'Oracle Worker failed'));
+      });
+      _pending.clear();
+      _worker = null;
+    };
+  }
+  return _worker;
 }
 
-function sendToWorker<T>(
-    type: string,
-    payload: object
-): Promise<T> {
-    return new Promise((resolve, reject) => {
-        const requestId = `${type}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-        _pending.set(requestId, { resolve, reject });
-        getWorker().postMessage({ requestId, type, payload });
+function sendToWorker<T>(request: OracleWorkerRequest): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const requestId = `${request.type}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-        // Safety timeout (15s) — prevents hanging promises
-        setTimeout(() => {
-            if (_pending.has(requestId)) {
-                _pending.delete(requestId);
-                reject(new Error(`[Oracle] Request ${requestId} timed out`));
-            }
-        }, 15_000);
+    const timeoutId = setTimeout(() => {
+      if (_pending.has(requestId)) {
+        _pending.delete(requestId);
+        reject(new Error(`[Oracle] Request ${requestId} timed out`));
+      }
+    }, 15_000);
+
+    _pending.set(requestId, {
+      resolve: (val: unknown) => resolve(val as T),
+      reject,
+      timeoutId,
     });
+
+    try {
+      getWorker().postMessage({ requestId, ...request });
+    } catch (err) {
+      clearTimeout(timeoutId);
+      _pending.delete(requestId);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
 }
 
 // ─── PUBLIC API ───────────────────────────────────────────────────────────────
 
 /**
- * Run Oracle pattern mining for a single product.
- * Computation runs in a background Web Worker — UI never freezes.
+ * Run Oracle v3 full suite (all SKUs, Stockout Goldmines, Waste Traps, Combos, Cannibalism, Market Titans).
+ */
+export async function runOracleSuite(
+  input: OracleSuiteInput
+): Promise<OracleSuiteResult> {
+  return sendToWorker<OracleSuiteResult>({
+    type: 'RUN_ORACLE_SUITE',
+    payload: input,
+  });
+}
+
+/**
+ * Run Oracle pattern mining for a single product/SKU.
  */
 export async function runOracle(
-    productName: string,
-    productId: string,
-    history: ProductSaleLog[],
-    allSales: ProductSaleLog[],
-    topN = 5
-): Promise<import('./oracle.worker').OraclePattern[]> {
-    return sendToWorker('RUN_ORACLE', { productName, productId, history, allSales, topN });
+  productName: string,
+  productId: string,
+  history: ProductSaleLog[],
+  allSales: ProductSaleLog[],
+  topN = 5,
+  dailyInventory?: DailyInventory[],
+  markets?: Market[]
+): Promise<OraclePattern[]> {
+  return sendToWorker<OraclePattern[]>({
+    type: 'RUN_ORACLE',
+    payload: {
+      productName,
+      productId,
+      history,
+      allSales,
+      topN,
+      dailyInventory,
+      markets,
+    },
+  });
 }
 
 /**
- * Run Combo (correlation) analysis across all products.
+ * Run Combo (Leave-Pair-Out Residual Correlation) analysis across all SKUs.
  */
 export async function runComboAnalysis(
-    allSales: ProductSaleLog[]
-): Promise<import('./oracle.worker').OraclePattern[]> {
-    return sendToWorker('RUN_COMBO', { allSales });
+  allSales: ProductSaleLog[],
+  markets?: Market[]
+): Promise<OraclePattern[]> {
+  return sendToWorker<OraclePattern[]>({
+    type: 'RUN_COMBO',
+    payload: { allSales, markets },
+  });
 }
 
 /**
- * Run Cannibalism detection — finds new products eating into older ones.
+ * Run Same-Market Traffic-Normalized Cannibalism detection.
  */
 export async function runCannibalismCheck(
-    allSales: ProductSaleLog[]
-): Promise<import('./oracle.worker').OraclePattern[]> {
-    return sendToWorker('RUN_CANNIBALISM', { allSales });
+  allSales: ProductSaleLog[],
+  markets?: Market[]
+): Promise<OraclePattern[]> {
+  return sendToWorker<OraclePattern[]>({
+    type: 'RUN_CANNIBALISM',
+    payload: { allSales, markets },
+  });
 }
 
 /**
- * Run Market Titans Analysis — extracts The Golden Formula and Silent Killer per Market.
+ * Run Market Titans Analysis — extracts verified/early Golden Formula and Silent Killer per Market (no fake fallbacks).
  */
 export async function runMarketTitans(
-    allSales: ProductSaleLog[]
-): Promise<import('./oracle.worker').MarketTitan[]> {
-    return sendToWorker('RUN_MARKET_TITANS', { allSales });
+  allSales: ProductSaleLog[],
+  markets?: Market[],
+  dailyInventory?: DailyInventory[]
+): Promise<MarketTitan[]> {
+  return sendToWorker<MarketTitan[]>({
+    type: 'RUN_MARKET_TITANS',
+    payload: { allSales, markets, dailyInventory },
+  });
 }
 
 /**
- * Terminate the worker (call on app cleanup / page unmount if needed).
+ * Terminate the worker and clear all pending timeouts.
  */
 export function terminateOracleWorker(): void {
-    if (_worker) {
-        _worker.terminate();
-        _worker = null;
-        _pending.clear();
-    }
+  _pending.forEach((p) => {
+    clearTimeout(p.timeoutId);
+  });
+  _pending.clear();
+  if (_worker) {
+    _worker.terminate();
+    _worker = null;
+  }
 }

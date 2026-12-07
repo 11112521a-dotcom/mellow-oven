@@ -52,7 +52,7 @@ import { MarketComparisonTable, EnhancedComparisonView, EnhancedMarketDetailView
 import { DateRange } from '@/src/lib/dashboard/dashboardUtils';
 import { calculateEnhancedMarketData, generateMarketPDFReport } from '@/src/lib/dashboard/marketAnalysisUtils'; // Import new utils
 import { DetailedSalesReportModal } from '@/src/components/Reports/DetailedSalesReportModal';
-import { runOracle, OraclePattern, MarketTitan, runComboAnalysis, runCannibalismCheck, runMarketTitans } from '@/src/lib/oracle/oracleEngine';
+import { runOracleSuite, type OraclePattern, type MarketTitan } from '@/src/lib/oracle/oracleEngine';
 import { OracleInsightCard } from '@/src/components/SalesReport/OracleInsightCard';
 import { FileDown } from 'lucide-react'; // Ensure FileDown is imported
 import { 
@@ -243,80 +243,66 @@ export const SalesReport: React.FC = () => {
         return 'Unknown Market';
     };
 
-    // Oracle Core State
+    const [activeTab, setActiveTab] = useState<'sales' | 'markets' | 'comparison' | 'patterns'>('sales');
+    const [selectedMarketForDetail, setSelectedMarketForDetail] = useState<string | null>(null);
+    const [comparisonMarketId, setComparisonMarketId] = useState<string | undefined>(undefined);
+
+    // Oracle Core v3 State
     const [oraclePatterns, setOraclePatterns] = useState<OraclePattern[]>([]);
     const [marketTitans, setMarketTitans] = useState<MarketTitan[]>([]);
+    const [oracleMeta, setOracleMeta] = useState({
+        analyzedSkuCount: 0,
+        verifiedCount: 0,
+        earlySignalCount: 0,
+    });
     const [isOracleLoading, setIsOracleLoading] = useState(false);
 
-    // Run Oracle on Top Products & Market Titans (Effect)
+    // Lazy-trigger Oracle Core v3 only when the Patterns tab is active
     useEffect(() => {
-        if (productSales.length === 0 || products.length === 0) return;
+        if (activeTab !== 'patterns' || productSales.length === 0 || products.length === 0) {
+            return;
+        }
+
+        let cancelled = false;
 
         const runAnalysis = async () => {
             setIsOracleLoading(true);
             try {
-                // Filter by market if selected
-                const relevantSales = selectedMarket === 'all'
-                    ? productSales
-                    : productSales.filter(s => s.marketId === selectedMarket);
-
-                // 1. Identify Top Products (Limit to Top 5 for performance)
-                const productRevenueMap = new Map<string, number>();
-                relevantSales.forEach(s => {
-                    const rev = productRevenueMap.get(s.productId) || 0;
-                    productRevenueMap.set(s.productId, rev + s.totalRevenue);
+                const res = await runOracleSuite({
+                    allSales: productSales,
+                    dailyInventory,
+                    markets,
+                    selectedMarketId: selectedMarket === 'all' ? undefined : selectedMarket,
                 });
-                const topProductIds = Array.from(productRevenueMap.entries())
-                    .sort((a, b) => b[1] - a[1])
-                    .slice(0, 5)
-                    .map(e => e[0]);
-
-                // 2. Run Oracle for each top product
-                const allPatterns: OraclePattern[] = [];
-
-                for (const pid of topProductIds) {
-                    const productHistory = relevantSales.filter(s => s.productId === pid);
-                    const product = products.find(p => p.id === pid);
-
-                    if (product && productHistory.length > 5) { // Min data check
-                        const patterns = await runOracle(
-                            product.name,
-                            pid,
-                            productHistory,
-                            relevantSales // Context
-                        );
-                        allPatterns.push(...patterns);
-                    }
+                if (!cancelled) {
+                    setOraclePatterns(res.patterns);
+                    setMarketTitans(res.marketTitans);
+                    setOracleMeta({
+                        analyzedSkuCount: res.analyzedSkuCount,
+                        verifiedCount: res.verifiedCount,
+                        earlySignalCount: res.earlySignalCount,
+                    });
                 }
-
-                // 3. Run Combo & Cannibalism & Market Titans Analysis (10D Upgraded)
-                const comboPatterns = await runComboAnalysis(relevantSales);
-                const cannibalPatterns = await runCannibalismCheck(relevantSales);
-                const titans = await runMarketTitans(productSales); // Always pass all sales for global market titans comparison
-
-                allPatterns.push(...comboPatterns);
-                allPatterns.push(...cannibalPatterns);
-
-                // 4. Set Results
-                setOraclePatterns(allPatterns.sort((a, b) => Math.abs(b.metrics.lift) - Math.abs(a.metrics.lift)));
-                setMarketTitans(titans);
             } catch (error) {
-                console.error("Oracle Analysis Failed:", error);
+                if (!cancelled) {
+                    console.error('Oracle Analysis Failed:', error);
+                }
             } finally {
-                setIsOracleLoading(false);
+                if (!cancelled) {
+                    setIsOracleLoading(false);
+                }
             }
         };
 
-        // Debounce
-        const timer = setTimeout(runAnalysis, 800);
-        return () => clearTimeout(timer);
-    }, [productSales, products, selectedMarket]);
+        const timer = setTimeout(() => {
+            void runAnalysis();
+        }, 250);
 
-    // ... (rest of component) ...
-
-    const [activeTab, setActiveTab] = useState<'sales' | 'markets' | 'comparison' | 'patterns'>('sales');
-    const [selectedMarketForDetail, setSelectedMarketForDetail] = useState<string | null>(null);
-    const [comparisonMarketId, setComparisonMarketId] = useState<string | undefined>(undefined);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [activeTab, productSales, products, dailyInventory, markets, selectedMarket]);
 
     // DateRange object for MarketComparisonTable compatibility
     const dateRangeObj = useMemo((): DateRange => ({
@@ -859,24 +845,33 @@ export const SalesReport: React.FC = () => {
                         );
                     })()}
 
-                    {/* TAB: PATTERNS (New Oracle Core) */}
+                    {/* TAB: PATTERNS (Oracle Core v3) */}
                     {activeTab === 'patterns' && (
-                        <div className="animate-in fade-in zoom-in duration-300">
-                            <div className="bg-gradient-to-r from-violet-600 to-indigo-600 rounded-2xl p-6 text-white mb-6 shadow-xl relative overflow-hidden">
-                                <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
-                                <div className="relative z-10">
-                                    <h2 className="text-2xl font-bold flex items-center gap-3 mb-2">
-                                        <Sparkles className="text-yellow-300" />
-                                        The Oracle Core (10-Dimensional AI)
-                                    </h2>
-                                    <p className="text-indigo-100 max-w-2xl">
-                                        ระบบวิเคราะห์รูปแบบการขายอัจฉริยะ 10 มิติ (Chrono, Atmosphere, Momentum, Velocity, Gap, Basket Traffic, Holiday Context, Time-to-Market Span, Stock Saturation, Price Elasticity)
-                                        ช่วยค้นหา "The Market Titans", "The Perfect Storm" และ "Silent Killer" ที่ซ่อนอยู่ในข้อมูลของคุณ
-                                    </p>
+                        <div className="space-y-6">
+                            <div className="bg-[#FFFBF5] border border-[#E7DDD1] rounded-2xl p-6 text-[#2C1E16]">
+                                <div className="flex items-start gap-3">
+                                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#DFD2C3] bg-[#F6EFE6] text-[#B45309]">
+                                        <Sparkles size={20} aria-hidden="true" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#2C1E16]">
+                                            The Oracle Core v3 — ค้นหาแพทเทิร์นรายรสชาติ &amp; สต็อก
+                                        </h2>
+                                        <p className="mt-1.5 text-sm text-[#6B5548] max-w-3xl leading-relaxed">
+                                            วิเคราะห์ข้อมูลจริงระดับรสชาติจาก 8 มิติที่รู้ก่อนออกจากบ้าน (ตลาด, สภาพอากาศ, ช่วงเดือน, วันหยุด/เทศกาล, ระยะห่างรอบขาย, แรงส่งรอบก่อน, จำนวนเมนูที่นำไป, ฤดูกาล) โดยไม่มีการทำนายตัวเอง พร้อมจับสัญญาณขุมทองขายหมดเกลี้ยงและกับดักของเหลือทิ้ง
+                                        </p>
+                                    </div>
                                 </div>
                             </div>
 
-                            <OracleInsightCard patterns={oraclePatterns} marketTitans={marketTitans} isLoading={isOracleLoading} />
+                            <OracleInsightCard
+                                patterns={oraclePatterns}
+                                marketTitans={marketTitans}
+                                isLoading={isOracleLoading}
+                                analyzedSkuCount={oracleMeta.analyzedSkuCount}
+                                verifiedCount={oracleMeta.verifiedCount}
+                                earlySignalCount={oracleMeta.earlySignalCount}
+                            />
                         </div>
                     )}
 

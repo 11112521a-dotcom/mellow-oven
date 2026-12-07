@@ -1,925 +1,1222 @@
-import React, { useState, useMemo } from 'react';
-import { OraclePattern, MarketTitan } from '@/src/lib/oracle/oracleEngine';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useId, useMemo, useState } from 'react';
 import {
-    Sparkles, Zap, AlertTriangle, TrendingUp, TrendingDown, CloudRain,
-    Calendar, DollarSign, Store, Users, Timer, Activity,
-    ChevronDown, ChevronUp, Filter, ArrowUpDown, Info, Package, Flame, Skull,
-    Crown, ShieldAlert, Compass, Layers, Award
+  Activity,
+  AlertTriangle,
+  ArrowUpDown,
+  Award,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  CloudRain,
+  Compass,
+  Crown,
+  DollarSign,
+  Eye,
+  Flame,
+  Info,
+  Layers,
+  Loader2,
+  PackageCheck,
+  PackageX,
+  ShieldAlert,
+  Sparkles,
+  Store,
+  Sun,
+  Timer,
+  TrendingDown,
+  TrendingUp,
+  Zap,
 } from 'lucide-react';
+import type {
+  MarketTitan,
+  OraclePattern,
+  OraclePatternType,
+  OracleReliabilityTier,
+} from '@/src/lib/oracle/oracleEngine';
+import { translateDim } from '@/src/lib/oracle/oracleCoreV3';
 import { formatCurrency } from '@/src/lib/utils';
 
-interface OracleInsightCardProps {
-    patterns: OraclePattern[];
-    marketTitans?: MarketTitan[];
-    isLoading?: boolean;
+export interface OracleInsightCardProps {
+  patterns: OraclePattern[];
+  marketTitans?: MarketTitan[];
+  isLoading?: boolean;
+  analyzedSkuCount?: number;
+  verifiedCount?: number;
+  earlySignalCount?: number;
 }
 
-// ============================================================
-// Constants
-// ============================================================
+type TierFilter = 'all' | OracleReliabilityTier;
+type TypeFilter =
+  | 'all'
+  | 'PERFECT_STORM'
+  | 'SILENT_KILLER'
+  | 'SOLD_OUT_GOLDMINE'
+  | 'WASTE_TRAP'
+  | 'OPPORTUNITY'
+  | 'COUPLE_PAIR'
+  | 'CANNIBAL';
+type SortBy = 'baht' | 'lift' | 'occurrence';
+
 const HIGHLIGHT_REGEX = /(\*\*.*?\*\*)/g;
 
-type TypeFilter = 'all' | 'PERFECT_STORM' | 'SILENT_KILLER' | 'OPPORTUNITY' | 'POWER_COUPLE' | 'COMPETITOR' | 'CANNIBAL';
-type SortBy = 'lift' | 'confidence' | 'occurrence';
-
-const TYPE_CONFIG: Record<string, {
-    label: string; emoji: string; color: string; bg: string; border: string;
-    iconBg: string; title: string; badge: string; actionBg: string;
-    Icon: React.FC<{ size?: number }>;
-}> = {
-    PERFECT_STORM: {
-        label: 'โอกาสทำยอด', emoji: '🌟', color: 'indigo',
-        bg: 'bg-gradient-to-br from-indigo-50/70 via-white to-amber-50/40',
-        border: 'border-indigo-100/80 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.08)]', iconBg: 'bg-indigo-100 text-indigo-700',
-        title: 'text-transparent bg-clip-text bg-gradient-to-r from-indigo-800 to-purple-800',
-        badge: 'bg-indigo-50/90 text-indigo-800 border-indigo-200/80 shadow-sm',
-        actionBg: 'bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-600 text-white shadow-md shadow-indigo-200/60',
-        Icon: ({ size = 16 }) => <Zap size={size} fill="currentColor" className="text-indigo-500" />,
-    },
-    SILENT_KILLER: {
-        label: 'จุดอันตราย', emoji: '🔴', color: 'rose',
-        bg: 'bg-gradient-to-br from-rose-50/70 via-white to-orange-50/30',
-        border: 'border-rose-100/80 shadow-[0_4px_20px_-4px_rgba(225,29,72,0.08)]', iconBg: 'bg-rose-100 text-rose-700',
-        title: 'text-transparent bg-clip-text bg-gradient-to-r from-rose-800 to-red-700',
-        badge: 'bg-rose-50/90 text-rose-800 border-rose-200/80 shadow-sm',
-        actionBg: 'bg-gradient-to-r from-rose-600 via-rose-700 to-red-600 text-white shadow-md shadow-rose-200/60',
-        Icon: ({ size = 16 }) => <Skull size={size} className="text-rose-500" />,
-    },
-    OPPORTUNITY: {
-        label: 'โอกาสเติบโต', emoji: '💡', color: 'emerald',
-        bg: 'bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/30',
-        border: 'border-emerald-100/80 shadow-[0_4px_20px_-4px_rgba(16,185,129,0.08)]', iconBg: 'bg-emerald-100 text-emerald-700',
-        title: 'text-transparent bg-clip-text bg-gradient-to-r from-emerald-800 to-teal-800',
-        badge: 'bg-emerald-50/90 text-emerald-800 border-emerald-200/80 shadow-sm',
-        actionBg: 'bg-gradient-to-r from-emerald-600 via-emerald-700 to-teal-600 text-white shadow-md shadow-emerald-200/60',
-        Icon: ({ size = 16 }) => <TrendingUp size={size} className="text-emerald-500" />,
-    },
-    POWER_COUPLE: {
-        label: 'คู่หูขายดี', emoji: '💑', color: 'fuchsia',
-        bg: 'bg-gradient-to-br from-fuchsia-50/70 via-white to-pink-50/30',
-        border: 'border-fuchsia-100/80 shadow-[0_4px_20px_-4px_rgba(217,70,239,0.08)]', iconBg: 'bg-fuchsia-100 text-fuchsia-700',
-        title: 'text-transparent bg-clip-text bg-gradient-to-r from-fuchsia-800 to-pink-700',
-        badge: 'bg-fuchsia-50/90 text-fuchsia-800 border-fuchsia-200/80 shadow-sm',
-        actionBg: 'bg-gradient-to-r from-fuchsia-600 via-fuchsia-700 to-pink-600 text-white shadow-md shadow-fuchsia-200/60',
-        Icon: ({ size = 16 }) => <Sparkles size={size} className="text-fuchsia-500" />,
-    },
-    COMPETITOR: {
-        label: 'แข่งยอดกัน', emoji: '⚔️', color: 'amber',
-        bg: 'bg-gradient-to-br from-amber-50/70 via-white to-yellow-50/30',
-        border: 'border-amber-100/80 shadow-[0_4px_20px_-4px_rgba(245,158,11,0.08)]', iconBg: 'bg-amber-100 text-amber-700',
-        title: 'text-transparent bg-clip-text bg-gradient-to-r from-amber-800 to-orange-700',
-        badge: 'bg-amber-50/90 text-amber-800 border-amber-200/80 shadow-sm',
-        actionBg: 'bg-gradient-to-r from-amber-500 via-amber-600 to-orange-500 text-white shadow-md shadow-amber-200/60',
-        Icon: ({ size = 16 }) => <TrendingDown size={size} className="text-amber-500" />,
-    },
-    CANNIBAL: {
-        label: 'ขโมยลูกค้า', emoji: '🤼', color: 'red',
-        bg: 'bg-gradient-to-br from-red-50/70 via-white to-rose-50/30',
-        border: 'border-red-100/80 shadow-[0_4px_20px_-4px_rgba(239,68,68,0.08)]', iconBg: 'bg-red-100 text-red-700',
-        title: 'text-transparent bg-clip-text bg-gradient-to-r from-red-800 to-rose-800',
-        badge: 'bg-red-50/90 text-red-800 border-red-200/80 shadow-sm',
-        actionBg: 'bg-gradient-to-r from-red-600 via-red-700 to-rose-600 text-white shadow-md shadow-red-200/60',
-        Icon: ({ size = 16 }) => <AlertTriangle size={size} className="text-red-500" />,
-    },
-};
-
-const DIMENSION_ICONS: Record<string, React.ReactNode> = {
-    day: <Calendar size={11} />,
-    phase: <DollarSign size={11} />,
-    weather: <CloudRain size={11} />,
-    momentum: <Activity size={11} />,
-    velocity: <Zap size={11} />,
-    gap: <Timer size={11} />,
-    traffic: <Users size={11} />,
-    holidaySpan: <Compass size={11} />,
-    saturation: <Layers size={11} />,
-    priceTier: <DollarSign size={11} />,
-    market: <Store size={11} />,
-    pair: <Sparkles size={11} />,
-    newProduct: <Flame size={11} />,
-    affectedProduct: <AlertTriangle size={11} />,
-};
-
-const DIMENSION_TRANSLATE: Record<string, Record<string, string>> = {
-    day: { Monday: 'จันทร์', Tuesday: 'อังคาร', Wednesday: 'พุธ', Thursday: 'พฤหัส', Friday: 'ศุกร์', Saturday: 'เสาร์', Sunday: 'อาทิตย์' },
-    phase: { 'Payday Phase': 'เงินเดือนออก', 'Mid-Month': 'กลางเดือน', 'Early Month': 'ต้นเดือน', 'Normal Phase': 'ปกติ' },
-    weather: { Rain: 'ฝนตก', Sunny: 'แดดจัด', Cloudy: 'เมฆครึ้ม', rain: 'ฝนตก', sunny: 'แดดจัด', cloudy: 'เมฆครึ้ม', storm: 'พายุ', wind: 'ลมแรง', cold: 'หนาว' },
-    momentum: { 'Trend UP': 'ยอดพุ่ง', 'Trend DOWN': 'ยอดตก', Stable: 'ทรงตัว' },
-    velocity: { 'Fast Velocity': 'ขายเร็ว', 'Normal Velocity': 'ปกติ', 'Dead Stock': 'ค้างสต็อก' },
-    gap: { '0-1 Day Gap': 'ต่อเนื่อง', '2-3 Day Gap': '2-3 วัน', 'Long Gap (4+ Days)': 'หายไปนาน', 'First Time': 'ครั้งแรก' },
-    traffic: { 'High Traffic': 'คนเยอะ', 'Normal Traffic': 'ปกติ', 'Low Traffic': 'คนน้อย' },
-    holidaySpan: {
-        'Songkran Festival': 'สงกรานต์',
-        'New Year Season': 'ปีใหม่',
-        'Valentine Season': 'วาเลนไทน์',
-        'Loy Krathong': 'ลอยกระทง',
-        'Public Holiday Event': 'วันหยุดพิเศษ',
-        'Pre-Holiday Surge': 'ก่อนหยุดยาว',
-        'Post-Holiday Dip': 'หลังหยุดยาว',
-        'Pre-Weekend Friday': 'วันศุกร์',
-        'Weekend Peak': 'เสาร์-อาทิตย์',
-        'Regular Midweek': 'กลางสัปดาห์'
-    },
-    saturation: {
-        'Dominant Volume (>35%)': 'สินค้าหลัก (>35%)',
-        'High Volume Share (18-35%)': 'สัดส่วนสูง (18-35%)',
-        'High Variety Saturation': 'สต็อกแน่น 12+ SKU',
-        'Focused Lineup': 'โฟกัสน้อยตัว',
-        'Balanced Saturation': 'สต็อกสมดุล'
-    },
-    priceTier: {
-        'Premium Tier (65฿+)': 'พรีเมียม 65฿+',
-        'Standard Tier (40-60฿)': 'มาตรฐาน 40-60฿',
-        'Budget Friendly (<40฿)': 'ประหยัด <40฿',
-        'Standard Tier': 'ระดับมาตรฐาน'
-    },
-};
-
-const FILTER_TABS: { key: TypeFilter; label: string; emoji: string }[] = [
-    { key: 'all', label: 'ทั้งหมด', emoji: '📊' },
-    { key: 'PERFECT_STORM', label: 'โอกาสทอง', emoji: '🌟' },
-    { key: 'SILENT_KILLER', label: 'จุดอันตราย', emoji: '🔴' },
-    { key: 'OPPORTUNITY', label: 'โอกาส', emoji: '💡' },
-    { key: 'POWER_COUPLE', label: 'คู่หู', emoji: '💑' },
-    { key: 'COMPETITOR', label: 'แข่งกัน', emoji: '⚔️' },
-    { key: 'CANNIBAL', label: 'กินกัน', emoji: '🦈' },
-];
-
-const SORT_OPTIONS: { key: SortBy; label: string }[] = [
-    { key: 'lift', label: 'Impact สูงสุด' },
-    { key: 'confidence', label: 'ความเชื่อมั่น' },
-    { key: 'occurrence', label: 'เกิดบ่อยสุด' },
-];
-
-// ============================================================
-// Helpers
-// ============================================================
-function translateDimValue(key: string, value: string): string {
-    return DIMENSION_TRANSLATE[key]?.[value] || value;
+interface PatternTypeStyle {
+  label: string;
+  accentBar: string;
+  badge: string;
+  highlight: string;
+  actionBg: string;
+  actionIconColor: string;
+  Icon: React.FC<{ size?: number; className?: string }>;
 }
 
-function renderHighlightedText(text: string, colorClass: string) {
-    const parts = text.split(HIGHLIGHT_REGEX);
-    return (
-        <span className="leading-[1.8]">
-            {parts.map((part, i) => {
-                if (part.startsWith('**') && part.endsWith('**')) {
-                    return <span key={i} className={colorClass}>{part.slice(2, -2)}</span>;
-                }
-                return <span key={i}>{part}</span>;
-            })}
-        </span>
-    );
+const PATTERN_TYPE_STYLES: Record<OraclePatternType, PatternTypeStyle> = {
+  PERFECT_STORM: {
+    label: 'โอกาสทอง',
+    accentBar: 'bg-[#047857]',
+    badge: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]',
+    highlight: 'font-bold text-[#047857]',
+    actionBg: 'border-[#A7F3D0]/80 bg-[#ECFDF5]/70 text-[#065F46]',
+    actionIconColor: 'text-[#047857]',
+    Icon: ({ size = 14, className }) => <Zap size={size} className={className} aria-hidden="true" />,
+  },
+  SILENT_KILLER: {
+    label: 'จุดอันตราย',
+    accentBar: 'bg-[#BE123C]',
+    badge: 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]',
+    highlight: 'font-bold text-[#BE123C]',
+    actionBg: 'border-[#FECDD3]/80 bg-[#FFF1F2]/70 text-[#9F1239]',
+    actionIconColor: 'text-[#BE123C]',
+    Icon: ({ size = 14, className }) => (
+      <ShieldAlert size={size} className={className} aria-hidden="true" />
+    ),
+  },
+  SOLD_OUT_GOLDMINE: {
+    label: 'ขุมทองขายหมด',
+    accentBar: 'bg-[#047857]',
+    badge: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]',
+    highlight: 'font-bold text-[#047857]',
+    actionBg: 'border-[#A7F3D0]/80 bg-[#ECFDF5]/70 text-[#065F46]',
+    actionIconColor: 'text-[#047857]',
+    Icon: ({ size = 14, className }) => (
+      <PackageCheck size={size} className={className} aria-hidden="true" />
+    ),
+  },
+  WASTE_TRAP: {
+    label: 'กับดักของเหลือ',
+    accentBar: 'bg-[#BE123C]',
+    badge: 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]',
+    highlight: 'font-bold text-[#BE123C]',
+    actionBg: 'border-[#FECDD3]/80 bg-[#FFF1F2]/70 text-[#9F1239]',
+    actionIconColor: 'text-[#BE123C]',
+    Icon: ({ size = 14, className }) => (
+      <PackageX size={size} className={className} aria-hidden="true" />
+    ),
+  },
+  OPPORTUNITY: {
+    label: 'โอกาสเติบโต',
+    accentBar: 'bg-[#047857]',
+    badge: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]',
+    highlight: 'font-bold text-[#047857]',
+    actionBg: 'border-[#A7F3D0]/80 bg-[#ECFDF5]/70 text-[#065F46]',
+    actionIconColor: 'text-[#047857]',
+    Icon: ({ size = 14, className }) => (
+      <TrendingUp size={size} className={className} aria-hidden="true" />
+    ),
+  },
+  POWER_COUPLE: {
+    label: 'คู่หูขายดี',
+    accentBar: 'bg-[#B45309]',
+    badge: 'border-[#FDE68A] bg-[#FEF3C7] text-[#B45309]',
+    highlight: 'font-bold text-[#B45309]',
+    actionBg: 'border-[#FDE68A]/90 bg-[#FEF3C7]/60 text-[#92400E]',
+    actionIconColor: 'text-[#B45309]',
+    Icon: ({ size = 14, className }) => (
+      <Sparkles size={size} className={className} aria-hidden="true" />
+    ),
+  },
+  COMPETITOR: {
+    label: 'แข่งยอดกัน',
+    accentBar: 'bg-[#B45309]',
+    badge: 'border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]',
+    highlight: 'font-bold text-[#92400E]',
+    actionBg: 'border-[#FDE68A]/90 bg-[#FEF3C7]/60 text-[#92400E]',
+    actionIconColor: 'text-[#B45309]',
+    Icon: ({ size = 14, className }) => (
+      <TrendingDown size={size} className={className} aria-hidden="true" />
+    ),
+  },
+  CANNIBAL: {
+    label: 'ขโมยลูกค้า',
+    accentBar: 'bg-[#BE123C]',
+    badge: 'border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]',
+    highlight: 'font-bold text-[#BE123C]',
+    actionBg: 'border-[#FECDD3]/80 bg-[#FFF1F2]/70 text-[#9F1239]',
+    actionIconColor: 'text-[#BE123C]',
+    Icon: ({ size = 14, className }) => (
+      <AlertTriangle size={size} className={className} aria-hidden="true" />
+    ),
+  },
+};
+
+const TYPE_FILTER_OPTIONS: readonly { key: TypeFilter; label: string }[] = [
+  { key: 'all', label: 'ทั้งหมด' },
+  { key: 'PERFECT_STORM', label: 'โอกาสทอง' },
+  { key: 'SILENT_KILLER', label: 'จุดอันตราย' },
+  { key: 'SOLD_OUT_GOLDMINE', label: 'ขุมทองขายหมด' },
+  { key: 'WASTE_TRAP', label: 'กับดักของเหลือ' },
+  { key: 'OPPORTUNITY', label: 'โอกาสเติบโต' },
+  { key: 'COUPLE_PAIR', label: 'คู่หู/แข่งกัน' },
+  { key: 'CANNIBAL', label: 'ขโมยลูกค้า' },
+] as const;
+
+const SORT_OPTIONS: readonly { key: SortBy; label: string }[] = [
+  { key: 'baht', label: 'กระทบกำไร (฿/รอบ)' },
+  { key: 'lift', label: 'ความแรง (%)' },
+  { key: 'occurrence', label: 'ความถี่' },
+] as const;
+
+const CORE_V3_DIM_KEYS = new Set([
+  'day',
+  'market',
+  'weather',
+  'monthPhase',
+  'holidayContext',
+  'visitGap',
+  'laggedMomentum',
+  'lineupBreadth',
+  'season',
+]);
+
+const THAI_SHORT_MONTHS = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+] as const;
+
+function formatShortThaiDate(ymd: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (!match) return ymd;
+  const yearBe = Number(match[1]) + 543;
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const monthLabel = THAI_SHORT_MONTHS[monthIdx];
+  if (!monthLabel || !Number.isFinite(day)) return ymd;
+  return `${day} ${monthLabel} ${String(yearBe).slice(-2)}`;
 }
 
-// ============================================================
-// Sub-Components
-// ============================================================
+function formatDimensionPill(key: string, value: string): string {
+  if (CORE_V3_DIM_KEYS.has(key)) {
+    return translateDim(key, value);
+  }
+  if (key === 'phase') {
+    return translateDim('monthPhase', value);
+  }
+  if (key === 'holidaySpan') {
+    return translateDim('holidayContext', value);
+  }
+  if (key === 'gap') {
+    return translateDim('visitGap', value);
+  }
+  if (key === 'pair') {
+    return value;
+  }
+  if (key === 'newProduct') {
+    return `เมนูใหม่: ${value}`;
+  }
+  if (key === 'affectedProduct') {
+    return `กระทบ: ${value}`;
+  }
+  if (key === 'introDate') {
+    return `เริ่มขาย ${formatShortThaiDate(value)}`;
+  }
+  return value;
+}
 
-/** Tooltip for metric labels */
-const MetricTooltip: React.FC<{ label: string; value: string; tooltip: string; color?: string }> = ({ label, value, tooltip, color }) => {
-    const [show, setShow] = useState(false);
-    return (
-        <div className="relative">
-            <div
-                className="cursor-help"
-                onMouseEnter={() => setShow(true)}
-                onMouseLeave={() => setShow(false)}
-            >
-                <div className="flex items-center gap-1 text-[10px] text-stone-400 uppercase font-bold tracking-wider">
-                    {label} <Info size={9} className="opacity-60" />
-                </div>
-                <div className={`text-base sm:text-lg font-black ${color || 'text-stone-700'}`}>{value}</div>
-            </div>
-            {show && (
-                <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-1.5 bg-stone-900 text-stone-50 text-[11px] font-medium rounded-xl shadow-xl whitespace-nowrap z-50 animate-in fade-in zoom-in-95 duration-150">
-                    {tooltip}
-                    <div className="absolute top-full left-1/2 -translate-x-1/2 w-2 h-2 bg-stone-900 rotate-45 -mt-1" />
-                </div>
-            )}
-        </div>
-    );
-};
+function getDimensionIcon(key: string): React.ReactNode {
+  switch (key) {
+    case 'day':
+    case 'introDate':
+      return <Calendar size={11} aria-hidden="true" />;
+    case 'market':
+      return <Store size={11} aria-hidden="true" />;
+    case 'weather':
+      return <CloudRain size={11} aria-hidden="true" />;
+    case 'monthPhase':
+    case 'phase':
+      return <DollarSign size={11} aria-hidden="true" />;
+    case 'holidayContext':
+    case 'holidaySpan':
+      return <Compass size={11} aria-hidden="true" />;
+    case 'visitGap':
+    case 'gap':
+      return <Timer size={11} aria-hidden="true" />;
+    case 'laggedMomentum':
+      return <Activity size={11} aria-hidden="true" />;
+    case 'lineupBreadth':
+      return <Layers size={11} aria-hidden="true" />;
+    case 'season':
+      return <Sun size={11} aria-hidden="true" />;
+    case 'pair':
+      return <Sparkles size={11} aria-hidden="true" />;
+    case 'newProduct':
+      return <Flame size={11} aria-hidden="true" />;
+    case 'affectedProduct':
+      return <AlertTriangle size={11} aria-hidden="true" />;
+    default:
+      return <Info size={11} aria-hidden="true" />;
+  }
+}
 
-/** Mini bar chart comparing base vs actual */
-const MiniBar: React.FC<{ base: number; actual: number; color: string }> = ({ base, actual, color }) => {
-    const max = Math.max(base, actual) || 1;
-    return (
-        <div className="flex items-end gap-1.5 h-8">
-            <div className="flex flex-col items-center gap-0.5">
-                <div className="w-4 bg-stone-200 rounded-sm" style={{ height: `${(base / max) * 100}%`, minHeight: 4 }} />
-                <span className="text-[8px] text-stone-400 font-semibold">ปกติ</span>
-            </div>
-            <div className="flex flex-col items-center gap-0.5">
-                <div className={`w-4 rounded-sm ${color}`} style={{ height: `${(actual / max) * 100}%`, minHeight: 4 }} />
-                <span className="text-[8px] text-stone-400 font-semibold">จริง</span>
-            </div>
-        </div>
-    );
-};
-
-/** Single Pattern Card */
-const PatternCard: React.FC<{ pattern: OraclePattern; isHero?: boolean; index?: number }> = ({ pattern, isHero, index = 0 }) => {
-    const [expanded, setExpanded] = useState(false);
-    const config = TYPE_CONFIG[pattern.type] || TYPE_CONFIG.OPPORTUNITY;
-    const highlightClass = `${config.title} font-black mx-0.5`;
-
-    return (
-        <motion.div
-            layout
-            initial={{ opacity: 0, y: 20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.2 } }}
-            transition={{ duration: 0.4, delay: index * 0.05, type: "spring", bounce: 0.3 }}
-            whileHover={{ y: -4, boxShadow: "0 20px 25px -5px rgb(0 0 0 / 0.08), 0 8px 10px -6px rgb(0 0 0 / 0.04)" }}
-            className={`relative overflow-hidden rounded-3xl border shadow-sm group backdrop-blur-xl flex flex-col h-full bg-white transition-all duration-300
-                ${config.bg} ${config.border} ${isHero ? 'col-span-full border-amber-200/90 shadow-md' : 'hover:border-violet-300'}`}
-        >
-            {/* Decorative soft glow */}
-            <div className="absolute top-0 right-0 w-32 h-32 bg-white/40 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
-
-            {/* Top / Main Content Area */}
-            <div className={`px-5 pt-5 pb-4 flex flex-col flex-1 relative z-10 w-full ${isHero ? 'md:flex-row md:items-start md:gap-6' : ''}`}>
-                <div className={isHero ? 'flex-1' : 'flex-1 flex flex-col'}>
-                    {/* Type Header */}
-                    <div className="flex items-center justify-between mb-3.5">
-                        <span className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tracking-wide border shadow-sm ${config.badge}`}>
-                            <config.Icon size={14} />
-                            {config.emoji} {config.label}
-                        </span>
-                        <button
-                            onClick={() => setExpanded(!expanded)}
-                            className="w-8 h-8 rounded-full bg-white/80 shadow-sm border border-stone-200/80 flex items-center justify-center hover:bg-stone-50 hover:border-stone-300 transition-colors shrink-0 cursor-pointer text-stone-500"
-                        >
-                            {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                        </button>
-                    </div>
-
-                    {/* Product Name */}
-                    <h3 className={`text-xl font-black leading-tight mb-3 ${config.title}`}>
-                        {pattern.productName}
-                        {pattern.relatedProductName && (
-                            <span className="text-[13px] font-bold opacity-80 block mt-1">+ {pattern.relatedProductName}</span>
-                        )}
-                    </h3>
-
-                    {/* Dimension Tags */}
-                    <div className="flex flex-wrap gap-1.5 mb-4">
-                        {Object.entries(pattern.dimensions).map(([key, value]) => (
-                            <span
-                                key={key}
-                                className="text-[11px] px-2.5 py-1 rounded-xl border border-stone-200/70 font-medium flex items-center gap-1.5 bg-stone-50/90 text-stone-700 shadow-sm"
-                            >
-                                <span className="text-stone-500">{DIMENSION_ICONS[key] || <Info size={11} />}</span>
-                                {translateDimValue(key, value)}
-                            </span>
-                        ))}
-                    </div>
-
-                    {/* Analysis */}
-                    <div className="bg-white/70 backdrop-blur-sm rounded-2xl p-4 border border-stone-200/60 mb-auto group-hover:bg-white/90 transition-colors shadow-sm">
-                        <p className="text-[13px] text-stone-700 leading-[1.75] font-medium">
-                            {renderHighlightedText(pattern.analysis, highlightClass)}
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            {/* Metrics Strip */}
-            <div className="px-5 py-3.5 bg-stone-50/80 border-t border-stone-200/60 flex items-center justify-between relative z-10 w-full shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]">
-                <MetricTooltip
-                    label="Lift"
-                    value={`${pattern.metrics.lift > 0 ? '+' : ''}${(pattern.metrics.lift * 100).toFixed(0)}%`}
-                    tooltip={`ยอดขาย${pattern.metrics.lift > 0 ? 'เพิ่มขึ้น' : 'ลดลง'} ${Math.abs(pattern.metrics.lift * 100).toFixed(0)}% เทียบกับวันปกติ`}
-                    color={pattern.metrics.lift > 0 ? 'text-emerald-600' : 'text-rose-600'}
-                />
-                <div className="w-px h-8 bg-stone-200/70" />
-                <MetricTooltip
-                    label="Conf."
-                    value={`${pattern.metrics.confidence.toFixed(0)}%`}
-                    tooltip={`ความสม่ำเสมอ ${pattern.metrics.confidence.toFixed(0)}% — ยิ่งสูงยิ่งเชื่อถือได้`}
-                    color="text-stone-800"
-                />
-                <div className="w-px h-8 bg-stone-200/70" />
-                <MetricTooltip
-                    label="เกิดขึ้น"
-                    value={`${pattern.metrics.occurrence} ครั้ง`}
-                    tooltip={`รูปแบบนี้เกิดขึ้น ${pattern.metrics.occurrence} ครั้ง จากข้อมูลทั้งหมด`}
-                    color="text-stone-800"
-                />
-                {isHero && (
-                    <>
-                        <div className="w-px h-8 bg-stone-200/70 hidden md:block" />
-                        <div className="hidden md:flex items-center justify-center -my-2">
-                            <MiniBar
-                                base={pattern.metrics.baseSales}
-                                actual={pattern.metrics.avgSales}
-                                color={pattern.metrics.lift > 0 ? 'bg-emerald-500' : 'bg-rose-500'}
-                            />
-                        </div>
-                    </>
-                )}
-            </div>
-
-            {/* Action Footer */}
-            <div className={`px-5 py-4 text-[13px] font-bold flex items-start gap-3 border-t relative z-10 w-full shrink-0 border-transparent shadow-[inset_0_1px_1px_rgba(255,255,255,0.3)] ${config.actionBg}`}>
-                <div className="p-1.5 bg-white/20 rounded-xl shrink-0 backdrop-blur-sm shadow-[inset_0_1px_1px_rgba(255,255,255,0.4)]">
-                    <Zap size={14} fill="currentColor" className="text-white drop-shadow-sm" />
-                </div>
-                <div className="leading-relaxed pt-0.5">{renderHighlightedText(pattern.action, 'bg-black/25 text-white font-bold px-2 py-0.5 rounded-lg mx-0.5 shadow-sm border border-white/20 inline-block')}</div>
-            </div>
-
-            {/* Expanded Detail */}
-            <AnimatePresence>
-                {expanded && (
-                    <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: 'auto' }}
-                        exit={{ opacity: 0, height: 0 }}
-                        className="px-5 border-t border-stone-200/60 overflow-hidden bg-stone-50/60 backdrop-blur-md relative z-10 w-full"
-                    >
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs py-4">
-                            <div className="bg-white rounded-2xl p-3.5 border border-stone-200/70 shadow-sm flex flex-col justify-center">
-                                <span className="text-stone-400 text-[10px] font-bold block mb-1">ค่าเฉลี่ยปกติ</span>
-                                <span className="font-black text-stone-800 text-sm">{pattern.metrics.baseSales.toFixed(1)} <span className="text-[10px] text-stone-400 font-medium">ชิ้น</span></span>
-                            </div>
-                            <div className="bg-white rounded-2xl p-3.5 border border-stone-200/70 shadow-sm flex flex-col justify-center">
-                                <span className="text-stone-400 text-[10px] font-bold block mb-1">ค่าเฉลี่ยจริง</span>
-                                <span className="font-black text-stone-800 text-sm">{pattern.metrics.avgSales.toFixed(1)} <span className="text-[10px] text-stone-400 font-medium">ชิ้น</span></span>
-                            </div>
-                            <div className="bg-white rounded-2xl p-3.5 border border-stone-200/70 shadow-sm flex flex-col justify-center">
-                                <span className="text-stone-400 text-[10px] font-bold block mb-1">Z-Score</span>
-                                <span className="font-black text-stone-800 text-sm">{pattern.metrics.significance.toFixed(2)}</span>
-                            </div>
-                            <div className="bg-white rounded-2xl p-3.5 border border-stone-200/70 shadow-sm flex flex-col justify-center">
-                                <span className="text-stone-400 text-[10px] font-bold block mb-1">ประเภท</span>
-                                <span className={`font-black text-xs ${config.title.split(' ')[0]}`}>{config.label}</span>
-                            </div>
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </motion.div>
-    );
-};
-
-// ============================================================
-// 👑 THE MARKET TITANS SHOWCASE — Boutique Luxury Edition
-// ============================================================
-const MarketTitansShowcase: React.FC<{ titans: MarketTitan[] }> = ({ titans }) => {
-    const [selectedMarketId, setSelectedMarketId] = useState<string>(titans[0]?.marketId || '');
-
-    const currentTitan = useMemo(() => {
-        return titans.find(t => t.marketId === selectedMarketId) || titans[0];
-    }, [titans, selectedMarketId]);
-
-    if (!titans || titans.length === 0) return null;
-
-    return (
-        <div className="relative rounded-3xl overflow-hidden mb-8 shadow-sm border border-stone-200/80 bg-white">
-            {/* ══════════ HEADER AREA ══════════ */}
-            <div className="px-6 sm:px-8 pt-7 pb-5 bg-gradient-to-r from-stone-50/80 via-amber-50/30 to-stone-50/50 border-b border-stone-100">
-                <div className="flex flex-col md:flex-row md:items-start justify-between gap-5">
-                    {/* Title cluster */}
-                    <div className="flex items-start gap-4">
-                        {/* Crown icon — warm gold gradient */}
-                        <div className="relative shrink-0 mt-0.5">
-                            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 via-amber-500 to-amber-600 flex items-center justify-center shadow-lg shadow-amber-400/25 ring-[3px] ring-amber-200/50">
-                                <Crown size={26} className="text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.3)]" />
-                            </div>
-                            <div className="absolute -top-1 -right-1 w-5 h-5 bg-emerald-500 rounded-full flex items-center justify-center ring-2 ring-white shadow-sm">
-                                <span className="text-[9px] text-white font-black">{titans.length}</span>
-                            </div>
-                        </div>
-                        <div>
-                            <div className="flex items-center gap-2 mb-1">
-                                <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-[0.12em] bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-sm">
-                                    👑 The Golden Blueprint
-                                </span>
-                            </div>
-                            <h2 className="text-[22px] sm:text-[26px] font-black text-stone-800 tracking-tight leading-tight">
-                                The Market Titans
-                            </h2>
-                            <p className="text-[13px] text-stone-500 font-medium mt-0.5">
-                                สรุปสุดยอดสูตรลับ — วิเคราะห์เจาะลึก {titans.length} ตลาด
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* ── Market Selector Tabs ── */}
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar md:pt-1">
-                        {titans.map(t => {
-                            const isActive = currentTitan?.marketId === t.marketId;
-                            return (
-                                <motion.button
-                                    key={t.marketId}
-                                    onClick={() => setSelectedMarketId(t.marketId)}
-                                    whileTap={{ scale: 0.96 }}
-                                    className={`relative px-4 py-2.5 rounded-2xl text-[12px] font-bold transition-all duration-300 shrink-0 cursor-pointer flex items-center gap-2 ${
-                                        isActive
-                                            ? 'bg-stone-800 text-amber-50 shadow-md shadow-stone-400/20 font-black'
-                                            : 'bg-white hover:bg-stone-50 text-stone-600 border border-stone-200/80 hover:border-stone-300 shadow-sm'
-                                    }`}
-                                >
-                                    <Store size={14} className={isActive ? 'text-amber-400' : 'text-stone-400'} />
-                                    <span>{t.marketName}</span>
-                                    {isActive && (
-                                        <motion.div
-                                            layoutId="market-active-dot"
-                                            className="absolute -top-1 -right-1 w-3 h-3 bg-amber-400 rounded-full ring-2 ring-white shadow-sm"
-                                            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-                                        />
-                                    )}
-                                </motion.button>
-                            );
-                        })}
-                    </div>
-                </div>
-            </div>
-
-            {/* ══════════ CONTENT AREA ══════════ */}
-            <AnimatePresence mode="wait">
-                {currentTitan && (
-                    <motion.div
-                        key={currentTitan.marketId}
-                        initial={{ opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
-                        className="px-6 sm:px-8 py-6 space-y-5"
-                    >
-                        {/* ── Metrics Row ── */}
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                            {[
-                                {
-                                    icon: <Store size={15} className="text-amber-600" />,
-                                    label: 'ตลาด',
-                                    value: currentTitan.marketName,
-                                    color: 'text-stone-900',
-                                    accent: 'from-amber-50/80 via-white to-amber-100/30 border-amber-200/60',
-                                },
-                                {
-                                    icon: <DollarSign size={15} className="text-emerald-600" />,
-                                    label: 'ยอดขายรวม',
-                                    value: formatCurrency(currentTitan.totalRevenue),
-                                    color: 'text-emerald-700',
-                                    accent: 'from-emerald-50/80 via-white to-emerald-100/30 border-emerald-200/60',
-                                },
-                                {
-                                    icon: <Award size={15} className="text-amber-600" />,
-                                    label: 'สินค้าดาวเด่น',
-                                    value: currentTitan.topProduct?.productName || 'ไม่ระบุ',
-                                    color: 'text-stone-800',
-                                    accent: 'from-orange-50/80 via-white to-orange-100/30 border-orange-200/60',
-                                },
-                                {
-                                    icon: <Zap size={15} className="text-blue-600" />,
-                                    label: 'ความถี่ลงตลาด',
-                                    value: `${currentTitan.totalOrders} วัน`,
-                                    color: 'text-stone-800',
-                                    accent: 'from-blue-50/80 via-white to-blue-100/30 border-blue-200/60',
-                                },
-                            ].map((m, i) => (
-                                <motion.div
-                                    key={i}
-                                    initial={{ opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    transition={{ delay: i * 0.06 }}
-                                    className={`bg-gradient-to-br ${m.accent} rounded-2xl p-4 border shadow-sm`}
-                                >
-                                    <div className="flex items-center gap-1.5 mb-1.5">
-                                        {m.icon}
-                                        <span className="text-[11px] text-stone-500 font-semibold tracking-wide">{m.label}</span>
-                                    </div>
-                                    <div className={`text-[15px] font-black ${m.color} truncate leading-snug`}>{m.value}</div>
-                                </motion.div>
-                            ))}
-                        </div>
-
-                        {/* ── Twin Strategy Cards ── */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-
-                            {/* ✦ GOLDEN FORMULA CARD ✦ */}
-                            <motion.div
-                                initial={{ opacity: 0, x: -20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: 0.15, type: 'spring', stiffness: 200, damping: 25 }}
-                                className="group relative rounded-3xl overflow-hidden shadow-sm hover:shadow-md transition-all duration-300 border border-amber-200/80 bg-gradient-to-br from-amber-50/70 via-white to-orange-50/30 flex flex-col h-full"
-                            >
-                                {/* Accent bar top */}
-                                <div className="h-1.5 bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-400" />
-
-                                <div className="p-5 sm:p-6 flex flex-col h-full">
-                                    {/* Badge row */}
-                                    <div className="flex items-center justify-between mb-4">
-                                        <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300/60 shadow-sm tracking-wide">
-                                            <Crown size={13} className="text-amber-600" />
-                                            สูตรทองคำ (Golden Formula)
-                                        </span>
-                                        {currentTitan.goldenFormula && (
-                                            <span className="text-[11px] font-bold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-sm flex items-center gap-1">
-                                                <TrendingUp size={12} />
-                                                +{((currentTitan.goldenFormula.metrics.lift || 0) * 100).toFixed(0)}%
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    {/* Product Name */}
-                                    <h3 className="text-lg sm:text-xl font-black text-stone-800 leading-tight mb-2.5 tracking-tight">
-                                        {currentTitan.goldenFormula?.productName || currentTitan.topProduct?.productName || 'สินค้าเด่นประจำตลาด'}
-                                    </h3>
-
-                                    {/* Dimension pills */}
-                                    {currentTitan.goldenFormula?.dimensions && (
-                                        <div className="flex flex-wrap gap-1.5 mb-4">
-                                            {Object.entries(currentTitan.goldenFormula.dimensions).map(([k, v]) => (
-                                                <span key={k} className="text-[11px] px-2.5 py-1 rounded-xl bg-white text-stone-700 border border-amber-200/80 font-medium flex items-center gap-1.5 shadow-sm">
-                                                    <span className="text-amber-600">{DIMENSION_ICONS[k] || <Info size={11} />}</span>
-                                                    {translateDimValue(k, v)}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    {/* Analysis text */}
-                                    <div className="flex-1 mb-4">
-                                        <p className="text-[13px] text-stone-700 leading-[1.75] font-medium">
-                                            {currentTitan.goldenFormula ? (
-                                                renderHighlightedText(currentTitan.goldenFormula.analysis, 'text-amber-800 font-bold')
-                                            ) : (
-                                                'สถิติบ่งชี้ว่าสินค้านี้ทำผลงานได้อย่างยอดเยี่ยมในตลาดนี้ ควรตั้งเป็นสินค้าชูโรงประจำรอบ'
-                                            )}
-                                        </p>
-                                    </div>
-
-                                    {/* Action box */}
-                                    <div className="p-4 bg-gradient-to-br from-amber-100/60 to-orange-50/50 rounded-2xl border border-amber-200/80 shadow-sm">
-                                        <div className="font-bold flex items-center gap-1.5 text-amber-800 text-[11px] uppercase tracking-wider mb-1.5">
-                                            <Zap size={13} fill="currentColor" className="text-amber-600" /> Blueprint คำแนะนำ
-                                        </div>
-                                        <div className="text-[12px] text-stone-700 leading-relaxed font-medium">
-                                            {currentTitan.goldenFormula?.action ? (
-                                                renderHighlightedText(currentTitan.goldenFormula.action, 'text-stone-900 font-bold')
-                                            ) : (
-                                                'เตรียมสต็อกล่วงหน้าและจัดวางสินค้าในตำแหน่งที่เห็นเด่นชัดที่สุด'
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
-                            </motion.div>
-
-                            {/* ✦ SILENT KILLER CARD ✦ */}
-                            <motion.div
-                                initial={{ opacity: 0, x: 20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: 0.2, type: 'spring', stiffness: 200, damping: 25 }}
-                                className="group relative rounded-3xl overflow-hidden shadow-sm hover:shadow-md transition-all duration-300 border border-rose-200/80 bg-gradient-to-br from-rose-50/70 via-white to-orange-50/30 flex flex-col h-full"
-                            >
-                                {/* Accent bar top */}
-                                <div className="h-1.5 bg-gradient-to-r from-rose-400 via-red-400 to-pink-400" />
-
-                                <div className="p-5 sm:p-6 flex flex-col h-full">
-                                    {/* Badge row */}
-                                    <div className="flex items-center justify-between mb-4">
-                                        <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300/60 shadow-sm tracking-wide">
-                                            <ShieldAlert size={13} className="text-rose-600" />
-                                            จุดอันตราย (Silent Killer)
-                                        </span>
-                                        {currentTitan.silentKiller && (
-                                            <span className="text-[11px] font-bold px-3 py-1.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200/80 shadow-sm flex items-center gap-1">
-                                                <TrendingDown size={12} />
-                                                {((currentTitan.silentKiller.metrics.lift || 0) * 100).toFixed(0)}%
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    {currentTitan.silentKiller ? (
-                                        <>
-                                            {/* Product Name */}
-                                            <h3 className="text-lg sm:text-xl font-black text-stone-800 leading-tight mb-2.5 tracking-tight">
-                                                {currentTitan.silentKiller.productName}
-                                            </h3>
-
-                                            {/* Dimension pills */}
-                                            <div className="flex flex-wrap gap-1.5 mb-4">
-                                                {Object.entries(currentTitan.silentKiller.dimensions).map(([k, v]) => (
-                                                    <span key={k} className="text-[11px] px-2.5 py-1 rounded-xl bg-white text-stone-700 border border-rose-200/80 font-medium flex items-center gap-1.5 shadow-sm">
-                                                        <span className="text-rose-600">{DIMENSION_ICONS[k] || <Info size={11} />}</span>
-                                                        {translateDimValue(k, v)}
-                                                    </span>
-                                                ))}
-                                            </div>
-
-                                            {/* Analysis text */}
-                                            <div className="flex-1 mb-4">
-                                                <p className="text-[13px] text-stone-700 leading-[1.75] font-medium">
-                                                    {renderHighlightedText(currentTitan.silentKiller.analysis, 'text-rose-800 font-bold')}
-                                                </p>
-                                            </div>
-                                        </>
-                                    ) : (
-                                        <div className="flex-1 flex flex-col items-center justify-center py-8">
-                                            <div className="w-14 h-14 rounded-2xl bg-emerald-50 flex items-center justify-center mb-3 border border-emerald-200/60">
-                                                <ShieldAlert size={28} className="text-emerald-500" />
-                                            </div>
-                                            <h4 className="text-sm font-black text-emerald-800 mb-1">ไม่พบจุดอันตรายรุนแรง</h4>
-                                            <p className="text-[12px] text-stone-500 text-center max-w-[200px] leading-relaxed">
-                                                การขายในตลาดนี้มีความเสถียร ไม่พบปัจจัยที่ทำให้ยอดตกวูบอย่างมีนัยสำคัญ
-                                            </p>
-                                        </div>
-                                    )}
-
-                                    {/* Action box */}
-                                    <div className="p-4 bg-gradient-to-br from-rose-100/60 to-orange-50/50 rounded-2xl border border-rose-200/80 shadow-sm">
-                                        <div className="font-bold flex items-center gap-1.5 text-rose-800 text-[11px] uppercase tracking-wider mb-1.5">
-                                            <ShieldAlert size={13} className="text-rose-600" /> กลยุทธ์รับมือ
-                                        </div>
-                                        <div className="text-[12px] text-stone-700 leading-relaxed font-medium">
-                                            {currentTitan.silentKiller?.action ? (
-                                                renderHighlightedText(currentTitan.silentKiller.action, 'text-stone-900 font-bold')
-                                            ) : (
-                                                'รักษาระดับการผลิตมาตรฐาน และติดตามสภาพอากาศก่อนลงตลาดอย่างสม่ำเสมอ'
-                                            )}
-                                        </div>
-                                    </div>
-                                </div>
-                            </motion.div>
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </div>
-    );
-};
-
-// ============================================================
-// Main Component
-// ============================================================
-export const OracleInsightCard: React.FC<OracleInsightCardProps> = ({ patterns, marketTitans, isLoading }) => {
-    const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-    const [sortBy, setSortBy] = useState<SortBy>('lift');
-
-    // Summary stats
-    const summary = useMemo(() => {
-        const storms = patterns.filter(p => p.type === 'PERFECT_STORM').length;
-        const killers = patterns.filter(p => p.type === 'SILENT_KILLER').length;
-        const opps = patterns.filter(p => p.type === 'OPPORTUNITY').length;
-        const combos = patterns.filter(p => p.type === 'POWER_COUPLE' || p.type === 'COMPETITOR').length;
-        const cannibals = patterns.filter(p => p.type === 'CANNIBAL').length;
-        const topPattern = patterns.length > 0 ? patterns.reduce((a, b) => Math.abs(a.metrics.lift) > Math.abs(b.metrics.lift) ? a : b) : null;
-        return { storms, killers, opps, combos, cannibals, total: patterns.length, topPattern };
-    }, [patterns]);
-
-    // Filter + Sort
-    const filteredPatterns = useMemo(() => {
-        let result = [...patterns];
-        if (typeFilter !== 'all') {
-            result = result.filter(p => p.type === typeFilter);
+function renderHighlightedText(text: string, highlightClass: string) {
+  const parts = text.split(HIGHLIGHT_REGEX);
+  return (
+    <span>
+      {parts.map((part, idx) => {
+        if (part.startsWith('**') && part.endsWith('**')) {
+          return (
+            <strong key={idx} className={highlightClass}>
+              {part.slice(2, -2)}
+            </strong>
+          );
         }
-        result.sort((a, b) => {
-            switch (sortBy) {
-                case 'lift': return Math.abs(b.metrics.lift) - Math.abs(a.metrics.lift);
-                case 'confidence': return b.metrics.confidence - a.metrics.confidence;
-                case 'occurrence': return b.metrics.occurrence - a.metrics.occurrence;
-                default: return 0;
-            }
-        });
-        return result;
-    }, [patterns, typeFilter, sortBy]);
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+      })}
+    </span>
+  );
+}
 
-    // Available type filters (only show tabs that have data)
-    const availableFilters = useMemo(() => {
-        const typesInData = new Set(patterns.map(p => p.type));
-        return FILTER_TABS.filter(f => f.key === 'all' || typesInData.has(f.key as OraclePattern['type']));
-    }, [patterns]);
+function formatBahtPerVisit(value: number | undefined): {
+  text: string;
+  toneClass: string;
+} {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return { text: '—', toneClass: 'text-[#7D6658]' };
+  }
+  const rounded = Math.round(value);
+  if (rounded > 0) {
+    return {
+      text: `+฿${rounded.toLocaleString('th-TH')}/รอบ`,
+      toneClass: 'text-[#047857]',
+    };
+  }
+  if (rounded < 0) {
+    return {
+      text: `-฿${Math.abs(rounded).toLocaleString('th-TH')}/รอบ`,
+      toneClass: 'text-[#BE123C]',
+    };
+  }
+  return { text: '฿0/รอบ', toneClass: 'text-[#6B5548]' };
+}
 
-    // Grouped patterns for sectioned view
-    const sections = useMemo(() => {
-        if (typeFilter !== 'all') return null;
-        const groups: { title: string; emoji: string; items: OraclePattern[] }[] = [];
+function formatLiftPercent(pattern: OraclePattern): {
+  text: string;
+  toneClass: string;
+} {
+  const raw =
+    typeof pattern.metrics.shrunkLift === 'number' &&
+    Number.isFinite(pattern.metrics.shrunkLift)
+      ? pattern.metrics.shrunkLift
+      : pattern.metrics.lift;
+  const pct = Math.round((Number.isFinite(raw) ? raw : 0) * 100);
+  if (pct > 0) {
+    return { text: `+${pct}%`, toneClass: 'text-[#047857]' };
+  }
+  if (pct < 0) {
+    return { text: `${pct}%`, toneClass: 'text-[#BE123C]' };
+  }
+  return { text: '0%', toneClass: 'text-[#6B5548]' };
+}
 
-        const storms = filteredPatterns.filter(p => p.type === 'PERFECT_STORM');
-        const killers = filteredPatterns.filter(p => p.type === 'SILENT_KILLER');
-        const opps = filteredPatterns.filter(p => p.type === 'OPPORTUNITY');
-        const combos = filteredPatterns.filter(p => p.type === 'POWER_COUPLE' || p.type === 'COMPETITOR');
-        const cannibals = filteredPatterns.filter(p => p.type === 'CANNIBAL');
+function matchesTypeFilter(pattern: OraclePattern, filter: TypeFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'COUPLE_PAIR') {
+    return pattern.type === 'POWER_COUPLE' || pattern.type === 'COMPETITOR';
+  }
+  return pattern.type === filter;
+}
 
-        if (storms.length) groups.push({ title: 'โอกาสทองที่ค้นพบ', emoji: '🌟', items: storms });
-        if (killers.length) groups.push({ title: 'สัญญาณอันตราย', emoji: '🔴', items: killers });
-        if (opps.length) groups.push({ title: 'โอกาสเล็กๆ ที่ซ่อนอยู่', emoji: '💡', items: opps });
-        if (combos.length) groups.push({ title: 'ความสัมพันธ์ระหว่างสินค้า', emoji: '💑', items: combos });
-        if (cannibals.length) groups.push({ title: 'สินค้ากินกันเอง', emoji: '🦈', items: cannibals });
-
-        return groups;
-    }, [filteredPatterns, typeFilter]);
-
-    // ============================================================
-    // Loading State
-    // ============================================================
-    if (isLoading) {
-        const dims = [
-            'Chrono-Cycle',
-            'Atmosphere',
-            'Momentum',
-            'Velocity',
-            'Gap',
-            'Basket Traffic',
-            'Holiday Context',
-            'Holiday Span',
-            'Stock Saturation',
-            'Price Elasticity'
-        ];
-        return (
-            <div className="mb-8">
-                <div className="bg-gradient-to-r from-amber-50/80 via-stone-50 to-violet-50/60 rounded-3xl p-8 border border-amber-200/60 text-center shadow-sm">
-                    <div className="inline-flex items-center gap-3 mb-4">
-                        <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-md shadow-amber-200 animate-pulse">
-                            <Zap size={22} fill="currentColor" />
-                        </div>
-                        <h3 className="text-lg font-black text-stone-800 tracking-tight">กำลังวิเคราะห์สถิติอัจฉริยะ 10 มิติ...</h3>
-                    </div>
-                    <div className="flex flex-wrap justify-center gap-2 mb-5 max-w-2xl mx-auto">
-                        {dims.map((d, i) => (
-                            <span
-                                key={d}
-                                className="px-3 py-1 bg-white/90 rounded-full text-xs font-bold text-stone-700 border border-stone-200/80 animate-pulse shadow-sm"
-                                style={{ animationDelay: `${i * 100}ms` }}
-                            >
-                                {d}
-                            </span>
-                        ))}
-                    </div>
-                    <div className="w-48 h-2 bg-stone-200 rounded-full mx-auto overflow-hidden">
-                        <div
-                            className="h-full bg-gradient-to-r from-amber-500 via-orange-500 to-violet-500 rounded-full"
-                            style={{ width: '60%', animation: 'shimmer 1.5s ease-in-out infinite alternate' }}
-                        />
-                    </div>
-                    <style>{`@keyframes shimmer { 0% { width: 20%; margin-left: 0; } 100% { width: 60%; margin-left: 40%; } }`}</style>
-                </div>
-            </div>
-        );
-    }
-
-    // ============================================================
-    // Empty State
-    // ============================================================
-    if (patterns.length === 0 && (!marketTitans || marketTitans.length === 0)) {
-        return (
-            <div className="mb-8">
-                <div className="bg-gradient-to-br from-stone-50 to-amber-50/30 rounded-3xl p-10 border border-stone-200/80 text-center shadow-sm">
-                    <Package size={48} className="mx-auto text-stone-300 mb-4" />
-                    <h3 className="text-lg font-bold text-stone-700 mb-2">ยังไม่พบรูปแบบที่ชัดเจน</h3>
-                    <p className="text-sm text-stone-400 max-w-md mx-auto leading-relaxed">
-                        Oracle ต้องการข้อมูลการขายอย่างน้อย 5-10 วันขึ้นไปต่อสินค้า<br />
-                        เพื่อวิเคราะห์รูปแบบที่มีนัยสำคัญทางสถิติ
-                    </p>
-                </div>
-            </div>
-        );
-    }
-
-    // ============================================================
-    // Render
-    // ============================================================
+function ReliabilityBadge({ tier }: { tier: OracleReliabilityTier }) {
+  if (tier === 'verified') {
     return (
-        <div className="mb-8 animate-in fade-in duration-700 space-y-6">
-            {/* 👑 THE MARKET TITANS SHOWCASE (Top of Oracle) */}
-            {marketTitans && marketTitans.length > 0 && (
-                <MarketTitansShowcase titans={marketTitans} />
-            )}
-
-            {/* Executive Summary */}
-            <div className="bg-white rounded-3xl border border-stone-200/80 shadow-sm overflow-hidden">
-                <div className="p-6 border-b border-stone-100 bg-gradient-to-r from-stone-50/80 via-violet-50/30 to-amber-50/30">
-                    <div className="flex items-center justify-between flex-wrap gap-3">
-                        <div className="flex items-center gap-3.5">
-                            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white flex items-center justify-center shadow-md shadow-violet-200/60 ring-2 ring-violet-100">
-                                <Zap size={22} fill="currentColor" />
-                            </div>
-                            <div>
-                                <h2 className="text-lg font-black text-stone-800 tracking-tight">พบ {summary.total} รูปแบบพฤติกรรมสินค้า</h2>
-                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 mt-1">
-                                    {summary.storms > 0 && (
-                                        <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/60 font-semibold">
-                                            🌟 {summary.storms} โอกาสทอง
-                                        </span>
-                                    )}
-                                    {summary.killers > 0 && (
-                                        <span className="px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200/60 font-semibold">
-                                            🔴 {summary.killers} จุดอันตราย
-                                        </span>
-                                    )}
-                                    {summary.opps > 0 && (
-                                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 font-semibold">
-                                            💡 {summary.opps} โอกาสเติบโต
-                                        </span>
-                                    )}
-                                    {summary.combos > 0 && (
-                                        <span className="px-2.5 py-0.5 rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200/60 font-semibold">
-                                            💑 {summary.combos} คู่สินค้า
-                                        </span>
-                                    )}
-                                    {summary.cannibals > 0 && (
-                                        <span className="px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200/60 font-semibold">
-                                            🦈 {summary.cannibals} กินกันเอง
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Hero Card — Most Impactful */}
-                {summary.topPattern && (
-                    <div className="p-5 sm:p-6 bg-stone-50/40">
-                        <div className="text-[11px] uppercase tracking-wider text-amber-700 font-bold mb-3 flex items-center gap-1.5">
-                            <motion.div animate={{ rotate: 360 }} transition={{ duration: 4, repeat: Infinity, ease: "linear" }}>
-                                <Sparkles size={14} className="text-amber-500" />
-                            </motion.div>
-                            <span className="px-3 py-1 rounded-full bg-amber-100/80 border border-amber-300/60 text-amber-800 shadow-sm font-extrabold">
-                                ข้อค้นพบที่สำคัญที่สุด (Top Impact)
-                            </span>
-                        </div>
-                        <PatternCard pattern={summary.topPattern} isHero />
-                    </div>
-                )}
-            </div>
-
-            {/* Filter Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                {/* Type Filter */}
-                <div className="flex flex-wrap gap-2 flex-1">
-                    {availableFilters.map(f => (
-                        <button
-                            key={f.key}
-                            onClick={() => setTypeFilter(f.key)}
-                            className={`px-4 py-2 rounded-full text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
-                                typeFilter === f.key
-                                    ? 'bg-violet-600 text-white shadow-md shadow-violet-200/60'
-                                    : 'bg-white text-stone-600 border border-stone-200/80 hover:border-stone-300 hover:bg-stone-50 shadow-sm'
-                            }`}
-                        >
-                            <span>{f.emoji}</span>
-                            <span>{f.label}</span>
-                            {f.key === 'all' && <span className="opacity-80">({patterns.length})</span>}
-                        </button>
-                    ))}
-                </div>
-
-                {/* Sort */}
-                <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-2xl border border-stone-200/80 shadow-sm">
-                    <ArrowUpDown size={14} className="text-stone-400" />
-                    <span className="text-xs text-stone-400 font-medium hidden sm:inline">จัดเรียง:</span>
-                    <select
-                        value={sortBy}
-                        onChange={e => setSortBy(e.target.value as SortBy)}
-                        className="text-xs bg-transparent text-stone-700 outline-none font-semibold cursor-pointer"
-                    >
-                        {SORT_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
-                    </select>
-                </div>
-            </div>
-
-            {/* Pattern Cards */}
-            {sections ? (
-                // Grouped view
-                <div className="space-y-8">
-                    {sections.map(section => (
-                        <div key={section.title}>
-                            <div className="flex items-center gap-2.5 mb-4">
-                                <span className="text-xl">{section.emoji}</span>
-                                <h3 className="text-base font-black text-stone-800 tracking-tight">{section.title}</h3>
-                                <span className="text-xs bg-stone-100 text-stone-600 px-2.5 py-0.5 rounded-full font-bold border border-stone-200/60">{section.items.length}</span>
-                                <div className="flex-1 h-px bg-stone-200/70" />
-                            </div>
-                            <motion.div layout className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                                <AnimatePresence mode="popLayout">
-                                    {section.items.map((p, idx) => <PatternCard key={p.id} pattern={p} index={idx} />)}
-                                </AnimatePresence>
-                            </motion.div>
-                        </div>
-                    ))}
-                </div>
-            ) : (
-                // Flat filtered view
-                <motion.div layout className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                    <AnimatePresence mode="popLayout">
-                        {filteredPatterns.map((p, idx) => <PatternCard key={p.id} pattern={p} index={idx} />)}
-                    </AnimatePresence>
-                </motion.div>
-            )}
-
-            {filteredPatterns.length === 0 && (
-                <div className="text-center py-10 bg-white rounded-3xl border border-stone-200/80 shadow-sm">
-                    <Filter size={32} className="mx-auto text-stone-300 mb-2" />
-                    <p className="text-sm font-semibold text-stone-500">ไม่พบรูปแบบในหมวดนี้</p>
-                </div>
-            )}
-        </div>
+      <span className="inline-flex items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold text-[#047857]">
+        <CheckCircle2 size={12} aria-hidden="true" />
+        <span>ยืนยันทางสถิติ</span>
+      </span>
     );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-[#FDE68A] bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309]">
+      <Eye size={12} aria-hidden="true" />
+      <span>สัญญาณน่าจับตา</span>
+    </span>
+  );
+}
+
+// ============================================================
+// Pattern Card — Warm Bakery Ledger
+// ============================================================
+
+const PatternCard: React.FC<{ pattern: OraclePattern }> = ({ pattern }) => {
+  const [expanded, setExpanded] = useState(false);
+  const detailPanelId = useId();
+
+  const style = PATTERN_TYPE_STYLES[pattern.type] ?? PATTERN_TYPE_STYLES.OPPORTUNITY;
+  const bahtDisplay = formatBahtPerVisit(pattern.metrics.bahtImpactPerVisit);
+  const liftDisplay = formatLiftPercent(pattern);
+
+  const occurrenceText =
+    typeof pattern.metrics.totalVisits === 'number' &&
+    pattern.metrics.totalVisits > 0
+      ? `${pattern.metrics.occurrence.toLocaleString('th-TH')}/${pattern.metrics.totalVisits.toLocaleString('th-TH')} รอบ`
+      : `${pattern.metrics.occurrence.toLocaleString('th-TH')} รอบ`;
+
+  const dimensionEntries = Object.entries(pattern.dimensions ?? {}).filter(
+    ([, val]) => Boolean(val && String(val).trim())
+  );
+
+  return (
+    <article className="relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5] text-[#2C1E16]">
+      {/* Left semantic hairline bar */}
+      <span
+        aria-hidden="true"
+        className={`absolute inset-y-0 left-0 w-1 ${style.accentBar}`}
+      />
+
+      {/* Card Body */}
+      <div className="flex flex-1 flex-col gap-3.5 py-4 pl-5 pr-4 sm:pl-6 sm:pr-5">
+        {/* Top Badges Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
+          >
+            <style.Icon size={13} />
+            <span>{style.label}</span>
+          </span>
+
+          <ReliabilityBadge tier={pattern.reliabilityTier} />
+        </div>
+
+        {/* Product Title */}
+        <div>
+          <h3 className="text-base font-bold leading-snug text-[#2C1E16] sm:text-[17px]">
+            {pattern.productName}
+          </h3>
+          {pattern.relatedProductName && (
+            <p className="mt-0.5 text-xs font-semibold text-[#6B5548]">
+              {pattern.type === 'POWER_COUPLE'
+                ? `คู่กับ ${pattern.relatedProductName}`
+                : pattern.type === 'COMPETITOR'
+                  ? `แข่งยอดกับ ${pattern.relatedProductName}`
+                  : `กระทบ ${pattern.relatedProductName}`}
+            </p>
+          )}
+        </div>
+
+        {/* Dimension Pills */}
+        {dimensionEntries.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {dimensionEntries.map(([key, value]) => (
+              <span
+                key={key}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E7DDD1] bg-[#F6EFE6] px-2.5 py-1 text-[11px] font-medium text-[#5E4033]"
+              >
+                <span className="text-[#B45309]">{getDimensionIcon(key)}</span>
+                <span>{formatDimensionPill(key, value)}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Analysis Box */}
+        <div className="rounded-xl border border-[#E7DDD1] bg-[#F6EFE6]/70 px-3.5 py-3 text-[13px] leading-relaxed text-[#5E4033]">
+          {renderHighlightedText(pattern.analysis, style.highlight)}
+        </div>
+
+        {/* Action Recommendation */}
+        <div
+          className={`mt-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${style.actionBg}`}
+        >
+          <Zap
+            size={14}
+            aria-hidden="true"
+            className={`mt-0.5 shrink-0 ${style.actionIconColor}`}
+          />
+          <div>{renderHighlightedText(pattern.action, 'font-bold')}</div>
+        </div>
+      </div>
+
+      {/* Metrics Strip (Zero hover-only tooltips — clean tabular-nums) */}
+      <div className="grid grid-cols-3 divide-x divide-[#E7DDD1] border-t border-[#E7DDD1] bg-[#F6EFE6]/60 px-2 py-3 pl-3">
+        <div className="px-2 text-center">
+          <p className="text-[11px] font-medium text-[#7D6658]">ผลกระทบกำไร</p>
+          <p className={`mt-0.5 text-sm font-bold tabular-nums ${bahtDisplay.toneClass}`}>
+            {bahtDisplay.text}
+          </p>
+        </div>
+
+        <div className="px-2 text-center">
+          <p className="text-[11px] font-medium text-[#7D6658]">ความแรง (Lift)</p>
+          <p className={`mt-0.5 text-sm font-bold tabular-nums ${liftDisplay.toneClass}`}>
+            {liftDisplay.text}
+          </p>
+        </div>
+
+        <div className="px-2 text-center">
+          <p className="text-[11px] font-medium text-[#7D6658]">เกิดซ้ำ</p>
+          <p className="mt-0.5 text-sm font-bold tabular-nums text-[#2C1E16]">
+            {occurrenceText}
+          </p>
+        </div>
+      </div>
+
+      {/* Tap-to-Expand Statistical Details Footer */}
+      <div className="border-t border-[#E7DDD1] bg-[#FFFBF5] pl-1">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          aria-controls={detailPanelId}
+          className="flex min-h-[42px] w-full cursor-pointer items-center justify-between px-4 py-2 text-xs font-semibold text-[#5E4033] transition-colors hover:bg-[#F6EFE6]/70 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#B45309] sm:px-5"
+        >
+          <span>รายละเอียดสถิติ</span>
+          <ChevronDown
+            size={15}
+            aria-hidden="true"
+            className={`text-[#7D6658] transition-transform duration-150 ${
+              expanded ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {expanded && (
+          <div
+            id={detailPanelId}
+            className="border-t border-[#EFE6DC] bg-[#F6EFE6]/50 px-4 py-3.5 sm:px-5"
+          >
+            <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
+              <div className="rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-2">
+                <p className="text-[11px] text-[#7D6658]">ค่าเฉลี่ยปกติ</p>
+                <p className="mt-0.5 font-bold tabular-nums text-[#2C1E16]">
+                  {pattern.metrics.baseSales.toFixed(1)}{' '}
+                  <span className="font-normal text-[#7D6658]">ชิ้น</span>
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-2">
+                <p className="text-[11px] text-[#7D6658]">ค่าเฉลี่ยจริง</p>
+                <p className="mt-0.5 font-bold tabular-nums text-[#2C1E16]">
+                  {pattern.metrics.avgSales.toFixed(1)}{' '}
+                  <span className="font-normal text-[#7D6658]">ชิ้น</span>
+                </p>
+              </div>
+
+              {typeof pattern.metrics.qValue === 'number' && (
+                <div className="rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-2">
+                  <p className="text-[11px] text-[#7D6658]">FDR q-value</p>
+                  <p className="mt-0.5 font-bold tabular-nums text-[#2C1E16]">
+                    {pattern.metrics.qValue < 0.001
+                      ? '< 0.001'
+                      : pattern.metrics.qValue.toFixed(3)}
+                  </p>
+                </div>
+              )}
+
+              {typeof pattern.metrics.pValue === 'number' && (
+                <div className="rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-2">
+                  <p className="text-[11px] text-[#7D6658]">p-value</p>
+                  <p className="mt-0.5 font-bold tabular-nums text-[#2C1E16]">
+                    {pattern.metrics.pValue < 0.001
+                      ? '< 0.001'
+                      : pattern.metrics.pValue.toFixed(3)}
+                  </p>
+                </div>
+              )}
+
+              {typeof pattern.metrics.hedgesG === 'number' && (
+                <div className="rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-2">
+                  <p className="text-[11px] text-[#7D6658]">Hedges&apos; g</p>
+                  <p className="mt-0.5 font-bold tabular-nums text-[#2C1E16]">
+                    {pattern.metrics.hedgesG.toFixed(2)}
+                  </p>
+                </div>
+              )}
+
+              {typeof pattern.metrics.soldOutRate === 'number' && (
+                <div className="rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-2">
+                  <p className="text-[11px] text-[#7D6658]">อัตราขายหมดเกลี้ยง</p>
+                  <p className="mt-0.5 font-bold tabular-nums text-[#047857]">
+                    {Math.round(pattern.metrics.soldOutRate * 100)}%
+                  </p>
+                </div>
+              )}
+
+              {typeof pattern.metrics.wasteRate === 'number' && (
+                <div className="rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-2">
+                  <p className="text-[11px] text-[#7D6658]">อัตราของเหลือทิ้ง</p>
+                  <p className="mt-0.5 font-bold tabular-nums text-[#BE123C]">
+                    {Math.round(pattern.metrics.wasteRate * 100)}%
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </article>
+  );
 };
 
-export default OracleInsightCard;
+// ============================================================
+// Market Titans Showcase — Warm Bakery Edition (100% Honest)
+// ============================================================
+
+const MarketTitansShowcase: React.FC<{ titans: MarketTitan[] }> = ({ titans }) => {
+  const [selectedMarketId, setSelectedMarketId] = useState<string>(
+    titans[0]?.marketId || ''
+  );
+
+  const currentTitan = useMemo(() => {
+    return titans.find((t) => t.marketId === selectedMarketId) ?? titans[0] ?? null;
+  }, [titans, selectedMarketId]);
+
+  if (!titans || titans.length === 0 || !currentTitan) return null;
+
+  const golden = currentTitan.goldenFormula;
+  const killer = currentTitan.silentKiller;
+  const goldenLift = golden ? formatLiftPercent(golden) : null;
+  const goldenBaht = golden ? formatBahtPerVisit(golden.metrics.bahtImpactPerVisit) : null;
+  const killerLift = killer ? formatLiftPercent(killer) : null;
+  const killerBaht = killer ? formatBahtPerVisit(killer.metrics.bahtImpactPerVisit) : null;
+
+  return (
+    <section
+      aria-label="สรุปเจาะลึกรายตลาด"
+      className="overflow-hidden rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5] text-[#2C1E16]"
+    >
+      {/* Header & Market Tabs */}
+      <div className="border-b border-[#E7DDD1] bg-[#F6EFE6]/70 px-5 py-4 sm:px-6 sm:py-5">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#F3D9A4] bg-[#FEF3C7] text-[#B45309]">
+              <Crown size={20} aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold tracking-tight text-[#2C1E16] sm:text-xl">
+                เจาะลึกสูตรขายดีรายตลาด
+              </h2>
+              <p className="mt-0.5 text-xs text-[#6B5548] sm:text-sm">
+                สรุปผลงานจริงและแพทเทิร์นที่ผ่านเกณฑ์สถิติจาก{' '}
+                <span className="font-semibold tabular-nums">
+                  {titans.length.toLocaleString('th-TH')}
+                </span>{' '}
+                ตลาด
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="เลือกตลาดที่ต้องการดู"
+            className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0"
+          >
+            {titans.map((titan) => {
+              const isActive = currentTitan.marketId === titan.marketId;
+              return (
+                <button
+                  key={titan.marketId}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setSelectedMarketId(titan.marketId)}
+                  className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${
+                    isActive
+                      ? 'border-[#2C1E16] bg-[#2C1E16] text-[#FFFBF5]'
+                      : 'border-[#E7DDD1] bg-[#FFFBF5] text-[#5E4033] hover:bg-[#EFE4D6]'
+                  }`}
+                >
+                  <Store
+                    size={13}
+                    aria-hidden="true"
+                    className={isActive ? 'text-[#FDE68A]' : 'text-[#B45309]'}
+                  />
+                  <span>{titan.marketName}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Selected Market Body */}
+      <div className="space-y-5 p-5 sm:p-6">
+        {/* 4 Summary Metrics */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="rounded-xl border border-[#E7DDD1] bg-[#F6EFE6]/70 p-3.5">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#7D6658]">
+              <Store size={13} className="text-[#B45309]" aria-hidden="true" />
+              <span>ตลาด</span>
+            </p>
+            <p className="mt-1 truncate text-sm font-bold text-[#2C1E16]">
+              {currentTitan.marketName}
+            </p>
+            {currentTitan.peakDay && (
+              <p className="mt-0.5 text-[11px] text-[#6B5548]">
+                วันเด่น: {currentTitan.peakDay}
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-[#E7DDD1] bg-[#F6EFE6]/70 p-3.5">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#7D6658]">
+              <DollarSign size={13} className="text-[#047857]" aria-hidden="true" />
+              <span>ยอดขายรวม</span>
+            </p>
+            <p className="mt-1 truncate text-sm font-bold tabular-nums text-[#047857]">
+              {formatCurrency(currentTitan.totalRevenue)}
+            </p>
+            <p className="mt-0.5 text-[11px] tabular-nums text-[#6B5548]">
+              เฉลี่ย {formatCurrency(currentTitan.avgDailyRevenue)}/วัน
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#E7DDD1] bg-[#F6EFE6]/70 p-3.5">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#7D6658]">
+              <Award size={13} className="text-[#B45309]" aria-hidden="true" />
+              <span>สินค้าดาวเด่น</span>
+            </p>
+            <p className="mt-1 truncate text-sm font-bold text-[#2C1E16]">
+              {currentTitan.topProduct?.productName || 'ยังไม่ระบุ'}
+            </p>
+            {currentTitan.topProduct && (
+              <p className="mt-0.5 text-[11px] tabular-nums text-[#6B5548]">
+                เฉลี่ย {currentTitan.topProduct.avgSales.toFixed(1)} ชิ้น/วัน
+              </p>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-[#E7DDD1] bg-[#F6EFE6]/70 p-3.5">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#7D6658]">
+              <Calendar size={13} className="text-[#B45309]" aria-hidden="true" />
+              <span>ความถี่ลงตลาด</span>
+            </p>
+            <p className="mt-1 text-sm font-bold tabular-nums text-[#2C1E16]">
+              {currentTitan.totalOrders.toLocaleString('th-TH')} วันขาย
+            </p>
+            {currentTitan.heroCategory && (
+              <p className="mt-0.5 truncate text-[11px] text-[#6B5548]">
+                หมวดเด่น: {currentTitan.heroCategory}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Twin Honest Strategy Cards */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {/* Golden Formula Card */}
+          <div className="flex flex-col overflow-hidden rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5]">
+            <div className="h-1 w-full bg-[#047857]" aria-hidden="true" />
+            <div className="flex flex-1 flex-col gap-3 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F3D9A4] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-semibold text-[#92400E]">
+                  <Crown size={13} aria-hidden="true" />
+                  <span>สูตรทองคำ</span>
+                </span>
+                {golden && (
+                  <div className="flex items-center gap-1.5">
+                    <ReliabilityBadge tier={golden.reliabilityTier} />
+                    {goldenLift && (
+                      <span className="rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#047857]">
+                        {goldenLift.text}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {golden ? (
+                <>
+                  <div>
+                    <h3 className="text-base font-bold text-[#2C1E16]">
+                      {golden.productName}
+                    </h3>
+                    {goldenBaht && goldenBaht.text !== '—' && (
+                      <p className={`mt-0.5 text-xs font-bold tabular-nums ${goldenBaht.toneClass}`}>
+                        ผลกระทบกำไร {goldenBaht.text}
+                      </p>
+                    )}
+                  </div>
+
+                  {Object.keys(golden.dimensions ?? {}).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(golden.dimensions).map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E7DDD1] bg-[#F6EFE6] px-2 py-0.5 text-[11px] font-medium text-[#5E4033]"
+                        >
+                          <span className="text-[#B45309]">{getDimensionIcon(k)}</span>
+                          <span>{formatDimensionPill(k, v)}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className="text-[13px] leading-relaxed text-[#5E4033]">
+                    {renderHighlightedText(golden.analysis, 'font-bold text-[#047857]')}
+                  </p>
+
+                  <div className="mt-auto rounded-xl border border-[#A7F3D0]/80 bg-[#ECFDF5]/60 px-3.5 py-2.5 text-xs leading-relaxed text-[#065F46]">
+                    {renderHighlightedText(golden.action, 'font-bold')}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[#DFD2C3] bg-[#F6EFE6]/50 px-4 py-7 text-center">
+                  <Crown size={24} className="mb-2 text-[#B3A195]" aria-hidden="true" />
+                  <p className="text-sm font-bold text-[#5E4033]">
+                    ยังไม่พบสูตรทองคำที่ผ่านเกณฑ์ยืนยัน
+                  </p>
+                  <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#7D6658]">
+                    ข้อมูลในตลาดนี้ยังไม่พบเงื่อนไขที่ดันยอดสูงขึ้นอย่างมีนัยสำคัญทางสถิติ
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Silent Killer Card */}
+          <div className="flex flex-col overflow-hidden rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5]">
+            <div className="h-1 w-full bg-[#BE123C]" aria-hidden="true" />
+            <div className="flex flex-1 flex-col gap-3 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-0.5 text-xs font-semibold text-[#BE123C]">
+                  <ShieldAlert size={13} aria-hidden="true" />
+                  <span>จุดอันตราย</span>
+                </span>
+                {killer && (
+                  <div className="flex items-center gap-1.5">
+                    <ReliabilityBadge tier={killer.reliabilityTier} />
+                    {killerLift && (
+                      <span className="rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#BE123C]">
+                        {killerLift.text}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {killer ? (
+                <>
+                  <div>
+                    <h3 className="text-base font-bold text-[#2C1E16]">
+                      {killer.productName}
+                    </h3>
+                    {killerBaht && killerBaht.text !== '—' && (
+                      <p className={`mt-0.5 text-xs font-bold tabular-nums ${killerBaht.toneClass}`}>
+                        ผลกระทบกำไร {killerBaht.text}
+                      </p>
+                    )}
+                  </div>
+
+                  {Object.keys(killer.dimensions ?? {}).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(killer.dimensions).map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E7DDD1] bg-[#F6EFE6] px-2 py-0.5 text-[11px] font-medium text-[#5E4033]"
+                        >
+                          <span className="text-[#BE123C]">{getDimensionIcon(k)}</span>
+                          <span>{formatDimensionPill(k, v)}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className="text-[13px] leading-relaxed text-[#5E4033]">
+                    {renderHighlightedText(killer.analysis, 'font-bold text-[#BE123C]')}
+                  </p>
+
+                  <div className="mt-auto rounded-xl border border-[#FECDD3]/80 bg-[#FFF1F2]/60 px-3.5 py-2.5 text-xs leading-relaxed text-[#9F1239]">
+                    {renderHighlightedText(killer.action, 'font-bold')}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[#DFD2C3] bg-[#F6EFE6]/50 px-4 py-7 text-center">
+                  <ShieldAlert
+                    size={24}
+                    className="mb-2 text-[#047857]/70"
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm font-bold text-[#5E4033]">
+                    ยังไม่พบจุดอันตรายที่ผ่านเกณฑ์ยืนยัน
+                  </p>
+                  <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#7D6658]">
+                    ยังไม่พบเงื่อนไขที่ทำให้ยอดขายตกฮวบอย่างมีนัยสำคัญในตลาดนี้
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Strategic Summary Footer */}
+        {currentTitan.strategicSummary && (
+          <div className="rounded-xl border border-[#E7DDD1] bg-[#F6EFE6] px-4 py-3 text-xs leading-relaxed text-[#5E4033]">
+            {renderHighlightedText(currentTitan.strategicSummary, 'font-bold text-[#2C1E16]')}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};
+
+// ============================================================
+// Main Component — OracleInsightCard (v3 Warm Bakery Ledger)
+// ============================================================
+
+export const OracleInsightCard: React.FC<OracleInsightCardProps> = ({
+  patterns,
+  marketTitans = [],
+  isLoading = false,
+  analyzedSkuCount,
+  verifiedCount,
+  earlySignalCount,
+}) => {
+  const [tierFilter, setTierFilter] = useState<TierFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [selectedProduct, setSelectedProduct] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortBy>('baht');
+
+  const productSelectId = useId();
+  const sortSelectId = useId();
+
+  const resolvedVerifiedCount = useMemo(() => {
+    if (typeof verifiedCount === 'number' && Number.isFinite(verifiedCount)) {
+      return verifiedCount;
+    }
+    return patterns.filter((p) => p.reliabilityTier === 'verified').length;
+  }, [patterns, verifiedCount]);
+
+  const resolvedEarlySignalCount = useMemo(() => {
+    if (typeof earlySignalCount === 'number' && Number.isFinite(earlySignalCount)) {
+      return earlySignalCount;
+    }
+    return patterns.filter((p) => p.reliabilityTier === 'early_signal').length;
+  }, [patterns, earlySignalCount]);
+
+  const uniqueProductNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const p of patterns) {
+      if (p.productName && p.productName.trim()) {
+        names.add(p.productName.trim());
+      }
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [patterns]);
+
+  // Compute counts per type within the active tier + product filter
+  const typeCounts = useMemo(() => {
+    const base = patterns.filter((p) => {
+      if (tierFilter !== 'all' && p.reliabilityTier !== tierFilter) return false;
+      if (selectedProduct !== 'all' && p.productName.trim() !== selectedProduct) return false;
+      return true;
+    });
+
+    const counts: Record<TypeFilter, number> = {
+      all: base.length,
+      PERFECT_STORM: 0,
+      SILENT_KILLER: 0,
+      SOLD_OUT_GOLDMINE: 0,
+      WASTE_TRAP: 0,
+      OPPORTUNITY: 0,
+      COUPLE_PAIR: 0,
+      CANNIBAL: 0,
+    };
+
+    for (const p of base) {
+      if (p.type === 'POWER_COUPLE' || p.type === 'COMPETITOR') {
+        counts.COUPLE_PAIR += 1;
+      } else if (p.type in counts) {
+        counts[p.type as Exclude<TypeFilter, 'all' | 'COUPLE_PAIR'>] += 1;
+      }
+    }
+
+    return counts;
+  }, [patterns, tierFilter, selectedProduct]);
+
+  const visiblePatterns = useMemo(() => {
+    const filtered = patterns.filter((p) => {
+      if (tierFilter !== 'all' && p.reliabilityTier !== tierFilter) return false;
+      if (!matchesTypeFilter(p, typeFilter)) return false;
+      if (selectedProduct !== 'all' && p.productName.trim() !== selectedProduct) return false;
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'baht') {
+        const diff =
+          Math.abs(b.metrics.bahtImpactPerVisit ?? 0) -
+          Math.abs(a.metrics.bahtImpactPerVisit ?? 0);
+        if (Math.abs(diff) > 0.01) return diff;
+      } else if (sortBy === 'lift') {
+        const liftA = Math.abs(a.metrics.shrunkLift ?? a.metrics.lift ?? 0);
+        const liftB = Math.abs(b.metrics.shrunkLift ?? b.metrics.lift ?? 0);
+        if (Math.abs(liftB - liftA) > 0.0001) return liftB - liftA;
+      } else if (sortBy === 'occurrence') {
+        if (b.metrics.occurrence !== a.metrics.occurrence) {
+          return b.metrics.occurrence - a.metrics.occurrence;
+        }
+      }
+      // Tie-breaker: verified first, then baht impact
+      if (a.reliabilityTier !== b.reliabilityTier) {
+        return a.reliabilityTier === 'verified' ? -1 : 1;
+      }
+      return (
+        Math.abs(b.metrics.bahtImpactPerVisit ?? 0) -
+        Math.abs(a.metrics.bahtImpactPerVisit ?? 0)
+      );
+    });
+  }, [patterns, tierFilter, typeFilter, selectedProduct, sortBy]);
+
+  if (isLoading) {
+    return (
+      <section
+        aria-label="กำลังวิเคราะห์ข้อมูล Oracle Core v3"
+        className="rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5] px-6 py-10 text-center text-[#2C1E16]"
+      >
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#F3D9A4] bg-[#FEF3C7] text-[#B45309]">
+          <Loader2 size={24} className="animate-spin" aria-hidden="true" />
+        </div>
+        <h3 className="mt-3 text-base font-bold text-[#2C1E16]">
+          กำลังวิเคราะห์แพทเทิร์นขายด้วย Oracle Core v3
+        </h3>
+        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#6B5548] sm:text-sm">
+          ตรวจสอบ 8 มิติจริงก่อนออกจากบ้าน (Zero-Leakage) พร้อมวิเคราะห์ขุมทองวันขายหมดและกับดักของเหลือทิ้ง
+        </p>
+      </section>
+    );
+  }
+
+  if (patterns.length === 0 && marketTitans.length === 0) {
+    return (
+      <section
+        aria-label="ยังไม่พบแพทเทิร์นที่ผ่านเกณฑ์"
+        className="rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5] px-6 py-10 text-center text-[#2C1E16]"
+      >
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#E7DDD1] bg-[#F6EFE6] text-[#B45309]">
+          <Sparkles size={22} aria-hidden="true" />
+        </div>
+        <h3 className="mt-3 text-base font-bold text-[#2C1E16]">
+          ยังไม่พบแพทเทิร์นที่ผ่านเกณฑ์ยืนยัน
+        </h3>
+        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#6B5548] sm:text-sm">
+          ระบบต้องใช้ประวัติการขายอย่างน้อย 6 รอบต่อเมนู/รสชาติ เพื่อคัดกรองสัญญาณจริงและป้องกันสัญญาณหลอก
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Market Titans Showcase */}
+      {marketTitans.length > 0 && <MarketTitansShowcase titans={marketTitans} />}
+
+      {/* Patterns Section */}
+      {patterns.length > 0 && (
+        <section
+          aria-label="รายการแพทเทิร์นและสัญญาณขาย"
+          className="space-y-4"
+        >
+          {/* Editorial Header + 4-Axis Control Bar */}
+          <div className="overflow-hidden rounded-2xl border border-[#E7DDD1] bg-[#FFFBF5]">
+            {/* Title & Summary Counts */}
+            <div className="flex flex-col gap-3 border-b border-[#E7DDD1] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <div>
+                <h2 className="text-lg font-bold text-[#2C1E16]">
+                  การค้นพบเชิงสถิติ (Oracle Core v3)
+                </h2>
+                <p className="mt-0.5 text-xs tabular-nums text-[#6B5548]">
+                  พบทั้งหมด {patterns.length.toLocaleString('th-TH')} รูปแบบ
+                  {typeof analyzedSkuCount === 'number' && analyzedSkuCount > 0
+                    ? ` จากการวิเคราะห์ ${analyzedSkuCount.toLocaleString('th-TH')} เมนู/รสชาติ`
+                    : ''}
+                  {' • '}ยืนยันทางสถิติ {resolvedVerifiedCount.toLocaleString('th-TH')}
+                  {' • '}สัญญาณน่าจับตา {resolvedEarlySignalCount.toLocaleString('th-TH')}
+                </p>
+              </div>
+
+              {/* Axis 1: Reliability Tier Segmented Filter */}
+              <div
+                role="group"
+                aria-label="กรองตามระดับความน่าเชื่อถือ"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {(
+                  [
+                    { key: 'all' as const, label: 'ทั้งหมด', count: patterns.length },
+                    {
+                      key: 'verified' as const,
+                      label: 'ยืนยันทางสถิติ',
+                      count: resolvedVerifiedCount,
+                    },
+                    {
+                      key: 'early_signal' as const,
+                      label: 'สัญญาณน่าจับตา',
+                      count: resolvedEarlySignalCount,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const isActive = tierFilter === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setTierFilter(item.key)}
+                      className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${
+                        isActive
+                          ? 'border-[#2C1E16] bg-[#2C1E16] text-[#FFFBF5]'
+                          : 'border-[#E7DDD1] bg-[#F6EFE6] text-[#5E4033] hover:bg-[#EFE4D6]'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          isActive
+                            ? 'bg-white/15 text-[#FFFBF5]'
+                            : 'bg-[#FFFBF5] text-[#6B5548]'
+                        }`}
+                      >
+                        {item.count.toLocaleString('th-TH')}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Filter & Sort Controls Strip */}
+            <div className="space-y-3 bg-[#F6EFE6] px-5 py-3.5 sm:px-6">
+              {/* Axis 2: Pattern Type Filter Pills */}
+              <div
+                role="group"
+                aria-label="กรองตามหมวดแพทเทิร์น"
+                className="flex flex-wrap gap-1.5"
+              >
+                {TYPE_FILTER_OPTIONS.filter(
+                  (opt) => opt.key === 'all' || typeCounts[opt.key] > 0 || typeFilter === opt.key
+                ).map((opt) => {
+                  const isActive = typeFilter === opt.key;
+                  const count = typeCounts[opt.key];
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setTypeFilter(opt.key)}
+                      className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${
+                        isActive
+                          ? 'border-[#B45309] bg-[#B45309] text-[#FFFBF5]'
+                          : 'border-[#E7DDD1] bg-[#FFFBF5] text-[#5E4033] hover:border-[#DFD2C3] hover:bg-[#EFE4D6]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      <span
+                        className={`text-[11px] ${
+                          isActive ? 'text-[#FEF3C7]' : 'text-[#7D6658]'
+                        }`}
+                      >
+                        {count.toLocaleString('th-TH')}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Axis 3 (Product/Flavor Picker) & Axis 4 (Sort Selector) */}
+              <div className="grid grid-cols-1 gap-2.5 border-t border-[#E7DDD1] pt-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor={productSelectId}
+                    className="text-[11px] font-semibold text-[#6B5548]"
+                  >
+                    เจาะจงเมนู / รสชาติ
+                  </label>
+                  <select
+                    id={productSelectId}
+                    value={selectedProduct}
+                    onChange={(e) => setSelectedProduct(e.target.value)}
+                    className="min-h-[40px] w-full cursor-pointer rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-1.5 text-xs font-semibold text-[#2C1E16] outline-none focus:border-[#B45309] focus:ring-2 focus:ring-[#B45309]/20"
+                  >
+                    <option value="all">
+                      ทุกเมนู/รสชาติ ({uniqueProductNames.length.toLocaleString('th-TH')} รายการ)
+                    </option>
+                    {uniqueProductNames.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor={sortSelectId}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6B5548]"
+                  >
+                    <ArrowUpDown size={12} className="text-[#B45309]" aria-hidden="true" />
+                    <span>เรียงลำดับตาม</span>
+                  </label>
+                  <select
+                    id={sortSelectId}
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortBy)}
+                    className="min-h-[40px] w-full cursor-pointer rounded-xl border border-[#E7DDD1] bg-[#FFFBF5] px-3 py-1.5 text-xs font-semibold text-[#2C1E16] outline-none focus:border-[#B45309] focus:ring-2 focus:ring-[#B45309]/20"
+                  >
+                    {SORT_OPTIONS.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Filtered Patterns Grid */}
+          {visiblePatterns.length > 0 ? (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {visiblePatterns.map((pattern) => (
+                <PatternCard key={pattern.id} pattern={pattern} />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-[#DFD2C3] bg-[#FFFBF5] px-5 py-8 text-center">
+              <p className="text-sm font-semibold text-[#5E4033]">
+                ไม่พบแพทเทิร์นที่ตรงกับตัวกรองที่เลือก
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setTierFilter('all');
+                  setTypeFilter('all');
+                  setSelectedProduct('all');
+                }}
+                className="mt-3 inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-xl border border-[#DFD2C3] bg-[#F6EFE6] px-4 py-1.5 text-xs font-semibold text-[#5E4033] transition-colors hover:bg-[#EFE4D6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309]"
+              >
+                ล้างตัวกรองทั้งหมด
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+};
