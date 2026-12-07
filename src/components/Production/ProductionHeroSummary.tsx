@@ -1,5 +1,6 @@
 import React, { useId, useMemo } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CalendarOff,
   CheckCircle2,
@@ -15,7 +16,10 @@ import {
 } from 'lucide-react';
 import type { Market } from '@/types';
 import type { WeatherForecast } from '@/src/lib/forecasting/weatherAPI';
-import type { MarketHistorySummary } from '@/src/lib/forecasting/profitPlanBuilder';
+import type {
+  MarketHistorySummary,
+  TripOverheadBreakEven,
+} from '@/src/lib/forecasting/profitPlanBuilder';
 import type { OptimizationMode } from '@/src/lib/forecasting/profitMaxEngine';
 
 export interface ProductionHeroSummaryProps {
@@ -42,6 +46,7 @@ export interface ProductionHeroSummaryProps {
   expectedWasteRatePercent?: number;
   optimizationMode?: OptimizationMode;
   onOptimizationModeChange?: (mode: OptimizationMode) => void;
+  tripBreakEven?: TripOverheadBreakEven;
 }
 
 const THAI_WEEKDAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'] as const;
@@ -184,6 +189,7 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
   expectedWasteRatePercent,
   optimizationMode = 'balanced',
   onOptimizationModeChange,
+  tripBreakEven,
 }) => {
   const dateInputId = useId();
   const marketSelectId = useId();
@@ -284,6 +290,25 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
           : 0;
     return `คาดเหลือ ~${wasteQtyLabel} ชิ้น (${formatCompactDecimal(computedRate)}%)`;
   }, [totalExpectedWaste, expectedWasteRatePercent, safeTotalQty]);
+
+  const showTripBreakEven =
+    !isSkipped && Boolean(tripBreakEven?.hasOverheadData) && safeActiveMenuCount > 0;
+  const isBreakEvenHealthy = showTripBreakEven && tripBreakEven?.status === 'healthy';
+  const isBreakEvenAlert =
+    showTripBreakEven &&
+    (tripBreakEven?.status === 'loss' || tripBreakEven?.status === 'thin');
+
+  const overheadPartsText = useMemo(() => {
+    if (!tripBreakEven) return '';
+    const parts: string[] = [];
+    if (tripBreakEven.stallFee > 0) {
+      parts.push(`ค่าที่ ${formatWholeBaht(tripBreakEven.stallFee)}`);
+    }
+    if (tripBreakEven.estimatedFuelCost > 0) {
+      parts.push(`ค่าน้ำมัน ~${formatWholeBaht(tripBreakEven.estimatedFuelCost)}`);
+    }
+    return parts.join(' + ');
+  }, [tripBreakEven]);
 
   return (
     <section
@@ -429,6 +454,84 @@ export const ProductionHeroSummary: React.FC<ProductionHeroSummaryProps> = ({
               {formatWholeBaht(totalExpectedCost)}
               {wasteSummaryText ? ` • ${wasteSummaryText}` : ''}
             </p>
+            {isBreakEvenHealthy && tripBreakEven && (
+              <p className="mt-1 text-xs tabular-nums text-[#5E4033]">
+                หักค่าที่+น้ำมัน ~{formatWholeBaht(tripBreakEven.fixedDailyOverhead)} → สุทธิคาด{' '}
+                <span className="font-semibold text-[#047857]">
+                  {formatWholeBaht(tripBreakEven.netProfitAfterOverhead)}
+                </span>
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Break-Even Alert Banner (Only when loss or thin net profit) */}
+      {isBreakEvenAlert && tripBreakEven && (
+        <div className="border-t border-[#E7DDD1] px-5 py-3.5 sm:px-6">
+          <div
+            role="status"
+            className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
+              tripBreakEven.status === 'loss'
+                ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#9F1239]'
+                : 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+            }`}
+          >
+            <div className="flex min-w-0 items-start gap-3">
+              <AlertTriangle
+                className="mt-0.5 h-5 w-5 shrink-0"
+                aria-hidden="true"
+              />
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-bold">
+                  {tripBreakEven.status === 'loss'
+                    ? 'แจ้งเตือนจุดคุ้มทุน: กำไรคาดหวังต่ำกว่าต้นทุนออกตลาด'
+                    : 'กำไรสุทธิหลังหักต้นทุนออกตลาดเหลือน้อยมาก'}
+                </p>
+                <p className="text-xs leading-relaxed tabular-nums">
+                  ต้นทุนออกตลาด {formatWholeBaht(tripBreakEven.fixedDailyOverhead)}
+                  {overheadPartsText ? ` (${overheadPartsText})` : ''} เทียบกำไรคาดหวัง{' '}
+                  {formatWholeBaht(tripBreakEven.expectedGrossProfit)} →{' '}
+                  <strong className="font-bold">
+                    สุทธิคาด {formatWholeBaht(tripBreakEven.netProfitAfterOverhead)}
+                  </strong>
+                </p>
+                {optimizationMode === 'low_waste' && (
+                  <p className="text-[11px] opacity-85">
+                    คำนวณภายใต้โหมดเน้นหมดเกลี้ยงแล้ว
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+              {optimizationMode !== 'low_waste' && onOptimizationModeChange && (
+                <button
+                  type="button"
+                  onClick={() => onOptimizationModeChange('low_waste')}
+                  className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${
+                    tripBreakEven.status === 'loss'
+                      ? 'border-[#FDA4AF] bg-white text-[#9F1239] hover:bg-[#FFE4E6]'
+                      : 'border-[#FCD34D] bg-white text-[#92400E] hover:bg-[#FEF3C7]'
+                  }`}
+                >
+                  สลับเป็นเน้นหมดเกลี้ยง
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleSkip}
+                className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B45309] ${
+                  tripBreakEven.status === 'loss'
+                    ? 'border-[#9F1239] bg-[#9F1239] text-[#FFFBF5] hover:bg-[#881337]'
+                    : 'border-[#B45309] bg-[#B45309] text-[#FFFBF5] hover:bg-[#92400E]'
+                }`}
+              >
+                <CalendarOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>หยุดตลาดวันนี้</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

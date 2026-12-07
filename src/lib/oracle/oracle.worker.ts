@@ -649,15 +649,16 @@ const runOracleInternal = async (
 };
 
 // ============================================================
-// 💑 COMBO ANALYSIS (Correlation)
+// 💑 COMBO ANALYSIS (Leave-Pair-Out Residual Correlation v4.2)
 // ============================================================
 
 const runComboInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
     const patterns: OraclePattern[] = [];
-    const MIN_COMMON_TRANSACTIONS = 4;
+    const MIN_COMMON_TRANSACTIONS = 8;
 
     const productSalesMap = new Map<string, Map<string, number>>();
     const productNames = new Map<string, string>();
+    const groupDailyTotals = new Map<string, number>();
 
     allSales.forEach(sale => {
         const key = sale.variantId || sale.productId;
@@ -666,8 +667,13 @@ const runComboInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
             productNames.set(key, sale.productName + (sale.variantName ? ` - ${sale.variantName}` : ''));
         }
         const dm = productSalesMap.get(key)!;
-        const groupKey = (sale as any).receiptId || sale.saleDate;
-        dm.set(groupKey, (dm.get(groupKey) || 0) + (sale.quantitySold || 0));
+        const saleWithReceipt = sale as ProductSaleLog & { receiptId?: string };
+        const groupKey = saleWithReceipt.receiptId || toYMD(sale.saleDate);
+        if (!groupKey) return;
+
+        const qty = Number(sale.quantitySold) || 0;
+        dm.set(groupKey, (dm.get(groupKey) || 0) + qty);
+        groupDailyTotals.set(groupKey, (groupDailyTotals.get(groupKey) || 0) + qty);
     });
 
     const ids = Array.from(productSalesMap.keys());
@@ -676,31 +682,54 @@ const runComboInternal = (allSales: ProductSaleLog[]): OraclePattern[] => {
             const idA = ids[i], idB = ids[j];
             const sA = productSalesMap.get(idA)!, sB = productSalesMap.get(idB)!;
 
-            const allKeys = Array.from(new Set([...sA.keys(), ...sB.keys()]));
+            // Pairwise Complete Observations ONLY (no zero-padding on non-common days)
             const commonKeys = Array.from(sA.keys()).filter(k => sB.has(k));
-
             if (commonKeys.length < MIN_COMMON_TRANSACTIONS) continue;
 
-            const vA = allKeys.map(k => sA.get(k) || 0);
-            const vB = allKeys.map(k => sB.get(k) || 0);
-            const stdA = ss.standardDeviation(vA), stdB = ss.standardDeviation(vB);
-            if (stdA === 0 || stdB === 0) continue;
+            const qtyA = commonKeys.map(k => sA.get(k) ?? 0);
+            const qtyB = commonKeys.map(k => sB.get(k) ?? 0);
 
-            const corr = ss.sampleCorrelation(vA, vB);
-            if (Math.abs(corr) < 0.25 || isNaN(corr)) continue;
+            // Leave-Pair-Out Market Traffic Baseline to remove spurious macro shocks
+            const restOfShop = commonKeys.map((k, idx) =>
+                Math.max(0, (groupDailyTotals.get(k) ?? 0) - qtyA[idx] - qtyB[idx])
+            );
+            const sumRest = restOfShop.reduce((acc, v) => acc + v, 0);
+            const traffic = sumRest > 0
+                ? restOfShop
+                : commonKeys.map(k => groupDailyTotals.get(k) ?? 0);
+            const sumTraffic = traffic.reduce((acc, v) => acc + v, 0);
 
-            const mA = ss.mean(vA);
-            const mB = ss.mean(vB);
+            let resA: number[];
+            let resB: number[];
+            if (sumTraffic > 0) {
+                const ratioA = qtyA.reduce((acc, v) => acc + v, 0) / sumTraffic;
+                const ratioB = qtyB.reduce((acc, v) => acc + v, 0) / sumTraffic;
+                resA = qtyA.map((q, idx) => q - ratioA * traffic[idx]);
+                resB = qtyB.map((q, idx) => q - ratioB * traffic[idx]);
+            } else {
+                resA = qtyA;
+                resB = qtyB;
+            }
+
+            const stdA = ss.standardDeviation(resA);
+            const stdB = ss.standardDeviation(resB);
+            if (stdA <= 1e-12 || stdB <= 1e-12) continue;
+
+            const corr = ss.sampleCorrelation(resA, resB);
+            if (!Number.isFinite(corr) || Math.abs(corr) < 0.45) continue;
+
+            const mA = ss.mean(qtyA);
+            const mB = ss.mean(qtyB);
             const nameA = productNames.get(idA) || 'Unknown';
             const nameB = productNames.get(idB) || 'Unknown';
             const type: 'POWER_COUPLE' | 'COMPETITOR' = corr > 0 ? 'POWER_COUPLE' : 'COMPETITOR';
 
             let analysis = '', action = '';
             if (type === 'POWER_COUPLE') {
-                analysis = `🤝 **สินค้าคู่หู** — เมื่อ **'${nameA}'** ขายได้ดี **'${nameB}'** มักขายดีตามไปด้วย (Correlation ${(corr * 100).toFixed(0)}% / ซื้อคู่กัน ${commonKeys.length} ครั้ง)`;
+                analysis = `🤝 **สินค้าคู่หู** — เมื่อ **'${nameA}'** ขายได้ดี **'${nameB}'** มักขายดีตามไปด้วยหลังหักทราฟฟิกร้าน (Residual r = ${(corr * 100).toFixed(0)}% / ขายร่วม ${commonKeys.length} วัน)`;
                 action = `🎁 **สร้าง Combo Set** — จับ **'${nameA}'** + **'${nameB}'** เป็นเซ็ตราคาพิเศษ ช่วยเพิ่ม Basket Size`;
             } else {
-                analysis = `⚔️ **คู่แข่งในบ้านเดียวกัน** — ลูกค้ามักเลือกซื้อ **'${nameA}'** หรือ **'${nameB}'** อย่างใดอย่างหนึ่ง (Negative Correlation ${(Math.abs(corr) * 100).toFixed(0)}%)`;
+                analysis = `⚔️ **คู่แข่งในบ้านเดียวกัน** — ลูกค้ามักเลือกซื้อ **'${nameA}'** หรือ **'${nameB}'** อย่างใดอย่างหนึ่ง (Residual r = -${(Math.abs(corr) * 100).toFixed(0)}% / ขายร่วม ${commonKeys.length} วัน)`;
                 action = `📅 **สลับวันจัดโปรโมท** — หลีกเลี่ยงการดัน 2 สินค้านี้พร้อมกัน`;
             }
 

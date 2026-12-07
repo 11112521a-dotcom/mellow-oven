@@ -5,7 +5,9 @@ import type {
   Product,
   ProductSaleLog,
   Variant,
+  VehicleConfig,
 } from '@/types';
+import { calculateFuelCost } from '@/src/lib/finance/fuelCalculator';
 import type { ForecastOutput, ProfitMaxTrace } from './index';
 
 export type MarginTier = 'high' | 'balanced' | 'thin';
@@ -72,6 +74,18 @@ export interface DailyProfitPlanSummary {
   expectedWasteRatePercent: number;
   activeMenuCount: number;
   noDataMenuCount: number;
+}
+
+export interface TripOverheadBreakEven {
+  hasOverheadData: boolean;
+  stallFee: number;
+  estimatedFuelCost: number;
+  roundTripDistanceKm: number;
+  fixedDailyOverhead: number;
+  expectedGrossProfit: number;
+  netProfitAfterOverhead: number;
+  status: 'none' | 'healthy' | 'thin' | 'loss';
+  warningThreshold: number;
 }
 
 const THAI_DAY_NAMES = [
@@ -690,4 +704,88 @@ export function isMarketSkippedOnDate(
   });
 
   return latest.status === 'skipped';
+}
+
+export function calculateTripOverheadBreakEven(params: {
+  totalExpectedProfit: number;
+  market?: Market | null;
+  vehicleConfig?: VehicleConfig | null;
+  fuelPricePerLiter: number;
+  isAllMarkets?: boolean;
+  warningNetThreshold?: number;
+}): TripOverheadBreakEven {
+  const {
+    totalExpectedProfit,
+    market,
+    vehicleConfig,
+    fuelPricePerLiter,
+    isAllMarkets = false,
+    warningNetThreshold,
+  } = params;
+
+  const expectedGrossProfit = roundTo2Decimals(finiteOr(totalExpectedProfit, 0));
+  const warningThreshold = Math.max(0, finiteOr(warningNetThreshold, 150));
+
+  if (isAllMarkets || !market) {
+    return {
+      hasOverheadData: false,
+      stallFee: 0,
+      estimatedFuelCost: 0,
+      roundTripDistanceKm: 0,
+      fixedDailyOverhead: 0,
+      expectedGrossProfit,
+      netProfitAfterOverhead: expectedGrossProfit,
+      status: 'none',
+      warningThreshold,
+    };
+  }
+
+  const stallFee = Math.max(0, roundTo2Decimals(finiteOr(market.stallFee, 0)));
+  const roundTripDistanceKm = Math.max(
+    0,
+    roundTo2Decimals(finiteOr(market.roundTripDistanceKm, 0))
+  );
+  const kmPerLiter = finiteOr(vehicleConfig?.kmPerLiter, 0);
+  const safeFuelPrice = finiteOr(fuelPricePerLiter, 0);
+
+  const estimatedFuelCost =
+    roundTripDistanceKm > 0 && vehicleConfig && kmPerLiter > 0 && safeFuelPrice > 0
+      ? calculateFuelCost(roundTripDistanceKm, kmPerLiter, safeFuelPrice).roundedCost
+      : 0;
+
+  const fixedDailyOverhead = roundTo2Decimals(stallFee + estimatedFuelCost);
+
+  if (fixedDailyOverhead <= 0) {
+    return {
+      hasOverheadData: false,
+      stallFee,
+      estimatedFuelCost,
+      roundTripDistanceKm,
+      fixedDailyOverhead: 0,
+      expectedGrossProfit,
+      netProfitAfterOverhead: expectedGrossProfit,
+      status: 'none',
+      warningThreshold,
+    };
+  }
+
+  const netProfitAfterOverhead = roundTo2Decimals(expectedGrossProfit - fixedDailyOverhead);
+  const status: TripOverheadBreakEven['status'] =
+    expectedGrossProfit <= fixedDailyOverhead
+      ? 'loss'
+      : netProfitAfterOverhead < warningThreshold
+        ? 'thin'
+        : 'healthy';
+
+  return {
+    hasOverheadData: true,
+    stallFee,
+    estimatedFuelCost,
+    roundTripDistanceKm,
+    fixedDailyOverhead,
+    expectedGrossProfit,
+    netProfitAfterOverhead,
+    status,
+    warningThreshold,
+  };
 }

@@ -18,10 +18,17 @@ import {
 } from '@/src/lib/forecasting/weatherAPI';
 import {
   buildDailyProfitPlan,
+  calculateTripOverheadBreakEven,
   computeMarketHistorySummary,
   isMarketSkippedOnDate,
   resolveScheduledMarketForDate,
 } from '@/src/lib/forecasting/profitPlanBuilder';
+import { resolveFuelPriceForVehicle } from '@/src/lib/finance/fuelCalculator';
+import {
+  fetchThaiOilPrices,
+  getCachedThaiOilPrices,
+  type ThaiOilPriceData,
+} from '@/src/lib/finance/thaiOilPriceService';
 import { analyzeAccuracy } from '@/src/lib/forecasting/accuracyAnalytics';
 import type { Product, Variant } from '@/types';
 import {
@@ -105,6 +112,7 @@ export const ProductionPlanner: React.FC = () => {
   const productSales = useStore((s) => s.productSales);
   const productionForecasts = useStore((s) => s.productionForecasts);
   const dailyInventory = useStore((s) => s.dailyInventory);
+  const vehicleConfig = useStore((s) => s.vehicleConfig);
 
   const [activeTab, setActiveTab] = useState<PlannerTab>('plan');
   const [selectedDate, setSelectedDate] = useState<string>(getTomorrowIsoDate);
@@ -116,12 +124,34 @@ export const ProductionPlanner: React.FC = () => {
   const [results, setResults] = useState<BatchForecastResultItem[]>([]);
   const [smartWeather, setSmartWeather] = useState<WeatherForecast | null>(null);
   const [isFetchingWeather, setIsFetchingWeather] = useState(false);
+  const [oilData, setOilData] = useState<ThaiOilPriceData | null>(null);
+  const [cachedOilData, setCachedOilData] = useState<ThaiOilPriceData | null>(() =>
+    getCachedThaiOilPrices()
+  );
   const [optimizationMode, setOptimizationMode] = useState<OptimizationMode>(
     loadStoredOptimizationMode
   );
   const [expandedProductIds, setExpandedProductIds] = useState<Set<string>>(
     () => new Set()
   );
+
+  // Non-blocking Thai oil price fetch for trip fuel overhead estimate
+  useEffect(() => {
+    let cancelled = false;
+    void fetchThaiOilPrices()
+      .then((data) => {
+        if (!cancelled && data) {
+          setOilData(data);
+          setCachedOilData(data);
+        }
+      })
+      .catch(() => {
+        // Silently fall back to cached or reference fuel price
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Persist user optimization mode preference safely
   useEffect(() => {
@@ -411,6 +441,38 @@ export const ProductionPlanner: React.FC = () => {
     [results, products, selectedMarket, selectedWeather, selectedDate]
   );
 
+  // Resolve fuel price & compute reactive trip overhead break-even alert
+  const resolvedFuelPrice = useMemo(
+    () => resolveFuelPriceForVehicle(vehicleConfig, oilData, cachedOilData),
+    [vehicleConfig, oilData, cachedOilData]
+  );
+
+  const selectedMarketObj = useMemo(
+    () =>
+      selectedMarket
+        ? markets.find((m) => m.id === selectedMarket) ?? null
+        : null,
+    [markets, selectedMarket]
+  );
+
+  const tripBreakEven = useMemo(
+    () =>
+      calculateTripOverheadBreakEven({
+        totalExpectedProfit: profitPlan.totalExpectedProfit,
+        market: selectedMarketObj,
+        vehicleConfig,
+        fuelPricePerLiter: resolvedFuelPrice.price,
+        isAllMarkets: !selectedMarket,
+      }),
+    [
+      profitPlan.totalExpectedProfit,
+      selectedMarketObj,
+      vehicleConfig,
+      resolvedFuelPrice.price,
+      selectedMarket,
+    ]
+  );
+
   // Expand/collapse helpers for multi-variant menu cards
   const expandableGroupIds = useMemo(
     () =>
@@ -576,6 +638,7 @@ export const ProductionPlanner: React.FC = () => {
             expectedWasteRatePercent={profitPlan.expectedWasteRatePercent}
             activeMenuCount={profitPlan.activeMenuCount}
             marketHistorySummary={marketHistorySummary}
+            tripBreakEven={tripBreakEven}
             optimizationMode={optimizationMode}
             onOptimizationModeChange={setOptimizationMode}
           />

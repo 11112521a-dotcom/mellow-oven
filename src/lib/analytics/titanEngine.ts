@@ -29,6 +29,19 @@ interface DailySales {
     isWeekend: boolean;
 }
 
+export interface WeightedTrendResult {
+    visitsUsed: number;
+    weightedMean: number;
+    rawSlope: number;
+    normalizedSlope: number;
+    growthPercentPerVisit: number;
+}
+
+export interface ResidualCorrelationResult {
+    correlation: number;
+    commonDays: number;
+}
+
 // ================= MATH HELPERS =================
 
 /**
@@ -37,49 +50,206 @@ interface DailySales {
  */
 function calculatePearsonCorrelation(x: number[], y: number[]): number {
     const n = x.length;
-    if (n !== y.length || n === 0) return 0;
+    if (n !== y.length || n < 2) return 0;
 
-    const sumX = x.reduce((a, b) => a + b, 0);
-    const sumY = y.reduce((a, b) => a + b, 0);
-    const sumXY = x.reduce((sum, xi, i) => sum + xi * y[i], 0);
-    const sumX2 = x.reduce((sum, xi) => sum + xi * xi, 0);
-    const sumY2 = y.reduce((sum, yi) => sum + yi * yi, 0);
+    const meanX = x.reduce((a, b) => a + b, 0) / n;
+    const meanY = y.reduce((a, b) => a + b, 0) / n;
 
-    const numerator = n * sumXY - sumX * sumY;
-    const denominator = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY));
+    let cov = 0;
+    let varX = 0;
+    let varY = 0;
+    for (let i = 0; i < n; i++) {
+        const dx = x[i] - meanX;
+        const dy = y[i] - meanY;
+        cov += dx * dy;
+        varX += dx * dx;
+        varY += dy * dy;
+    }
 
-    if (denominator === 0) return 0;
-    return numerator / denominator;
+    if (varX <= 1e-12 || varY <= 1e-12) return 0;
+    const r = cov / Math.sqrt(varX * varY);
+    return Math.max(-1, Math.min(1, r));
+}
+
+function calculateVisitWeightedAverage(values: number[], halfLifeVisits = 6): number {
+    const n = values.length;
+    if (n === 0) return 0;
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (let i = 0; i < n; i++) {
+        const w = Math.pow(0.5, (n - 1 - i) / halfLifeVisits);
+        weightedSum += w * values[i];
+        totalWeight += w;
+    }
+    return totalWeight > 0 ? weightedSum / totalWeight : 0;
 }
 
 /**
- * Calculates Linear Regression Slope (m)
- * Formula: m = (n*sumXY - sumX*sumY) / (n*sumX2 - sumX^2)
+ * Calculates Visit-Weighted Least Squares (WLS) Normalized Trend.
+ * Uses exponential visit decay (default half-life = 6 visits) matching profitMaxEngine v4.
  */
-function calculateSlope(y: number[]): number {
-    const n = y.length;
-    if (n < 2) return 0;
+export function calculateWeightedTrend(
+    values: number[],
+    options?: { maxVisits?: number; halfLifeVisits?: number }
+): WeightedTrendResult {
+    const maxVisits = Math.max(1, Math.floor(options?.maxVisits ?? 16));
+    const halfLifeVisits =
+        options?.halfLifeVisits && Number.isFinite(options.halfLifeVisits) && options.halfLifeVisits > 0
+            ? options.halfLifeVisits
+            : 6;
 
-    // x is just 0, 1, 2, ... n-1
-    const x = Array.from({ length: n }, (_, i) => i);
+    const slice = (values || []).filter((v) => Number.isFinite(v)).slice(-maxVisits);
+    const n = slice.length;
 
-    const sumX = x.reduce((a, b) => a + b, 0);
-    const sumY = y.reduce((a, b) => a + b, 0);
-    const sumXY = x.reduce((sum, xi, i) => sum + xi * y[i], 0);
-    const sumX2 = x.reduce((sum, xi) => sum + xi * xi, 0);
+    if (n === 0) {
+        return {
+            visitsUsed: 0,
+            weightedMean: 0,
+            rawSlope: 0,
+            normalizedSlope: 0,
+            growthPercentPerVisit: 0,
+        };
+    }
 
-    const numerator = n * sumXY - sumX * sumY;
-    const denominator = n * sumX2 - sumX * sumX;
+    const weights = new Array<number>(n);
+    let wSum = 0;
+    let weightedXSum = 0;
+    let weightedYSum = 0;
 
-    if (denominator === 0) return 0;
-    return numerator / denominator;
+    for (let i = 0; i < n; i++) {
+        const w = Math.pow(0.5, (n - 1 - i) / halfLifeVisits);
+        weights[i] = w;
+        wSum += w;
+        weightedXSum += w * i;
+        weightedYSum += w * slice[i];
+    }
+
+    const barX = weightedXSum / wSum;
+    const weightedMean = weightedYSum / wSum;
+
+    if (n < 2) {
+        return {
+            visitsUsed: n,
+            weightedMean,
+            rawSlope: 0,
+            normalizedSlope: 0,
+            growthPercentPerVisit: 0,
+        };
+    }
+
+    let covXY = 0;
+    let varX = 0;
+    for (let i = 0; i < n; i++) {
+        const dx = i - barX;
+        const dy = slice[i] - weightedMean;
+        covXY += weights[i] * dx * dy;
+        varX += weights[i] * dx * dx;
+    }
+
+    const rawSlope = varX > 1e-12 ? covXY / varX : 0;
+    const normalizedSlope = weightedMean > 0 ? rawSlope / weightedMean : 0;
+    const growthPercentPerVisit = normalizedSlope * 100;
+
+    return {
+        visitsUsed: n,
+        weightedMean,
+        rawSlope,
+        normalizedSlope,
+        growthPercentPerVisit,
+    };
 }
 
 /**
- * Validates sample size for statistical significance
+ * Calculates Leave-Pair-Out Residual Pearson Correlation on pairwise-complete days.
+ * Removes common market traffic shocks (rain, payday, crowd) using rest-of-shop baseline.
  */
-function isStatisticallySignificant(sampleSize: number): boolean {
-    return sampleSize >= 3; // Tuned: Minimum 3 data points for faster "God Tier" detection
+export function calculateResidualCorrelation(
+    targetMap: Map<string, number>,
+    otherMap: Map<string, number>,
+    shopDailyTotals: Map<string, number>,
+    minCoOccurrence = 8
+): ResidualCorrelationResult | null {
+    const commonDates = Array.from(targetMap.keys()).filter((date) => otherMap.has(date));
+    if (commonDates.length < minCoOccurrence) {
+        return null;
+    }
+
+    const n = commonDates.length;
+    const qtyA = new Array<number>(n);
+    const qtyB = new Array<number>(n);
+    const shopTotals = new Array<number>(n);
+    const restOfShop = new Array<number>(n);
+
+    let sumA = 0;
+    let sumB = 0;
+    let sumRest = 0;
+    let sumShop = 0;
+
+    for (let i = 0; i < n; i++) {
+        const d = commonDates[i];
+        const a = targetMap.get(d) ?? 0;
+        const b = otherMap.get(d) ?? 0;
+        const total = shopDailyTotals.get(d) ?? 0;
+        const rest = Math.max(0, total - a - b);
+
+        qtyA[i] = a;
+        qtyB[i] = b;
+        shopTotals[i] = total;
+        restOfShop[i] = rest;
+
+        sumA += a;
+        sumB += b;
+        sumRest += rest;
+        sumShop += total;
+    }
+
+    const traffic = sumRest > 0 ? restOfShop : shopTotals;
+    const sumTraffic = sumRest > 0 ? sumRest : sumShop;
+
+    const resA = new Array<number>(n);
+    const resB = new Array<number>(n);
+
+    if (sumTraffic > 0) {
+        const ratioA = sumA / sumTraffic;
+        const ratioB = sumB / sumTraffic;
+        for (let i = 0; i < n; i++) {
+            resA[i] = qtyA[i] - ratioA * traffic[i];
+            resB[i] = qtyB[i] - ratioB * traffic[i];
+        }
+    } else {
+        for (let i = 0; i < n; i++) {
+            resA[i] = qtyA[i];
+            resB[i] = qtyB[i];
+        }
+    }
+
+    const meanResA = resA.reduce((acc, v) => acc + v, 0) / n;
+    const meanResB = resB.reduce((acc, v) => acc + v, 0) / n;
+
+    let cov = 0;
+    let varA = 0;
+    let varB = 0;
+    for (let i = 0; i < n; i++) {
+        const da = resA[i] - meanResA;
+        const db = resB[i] - meanResB;
+        cov += da * db;
+        varA += da * da;
+        varB += db * db;
+    }
+
+    if (varA <= 1e-12 || varB <= 1e-12) {
+        return null;
+    }
+
+    const correlation = Math.max(-1, Math.min(1, cov / Math.sqrt(varA * varB)));
+    if (!Number.isFinite(correlation)) {
+        return null;
+    }
+
+    return {
+        correlation,
+        commonDays: n,
+    };
 }
 
 // ================= MODULES =================
@@ -232,8 +402,9 @@ function analyzeSensitivity(
 }
 
 /**
- * 📉 Module B: Trend Slope Detection
+ * 📉 Module B: Visit-Weighted Normalized Trend Detection (v4.2)
  * Detects "Dying Stars" (Consistent decline) and "Rising Stars" (Consistent growth)
+ * Uses WLS slope normalized by weighted mean + minimum 6-visit guard.
  */
 function analyzeTrend(
     productName: string,
@@ -243,49 +414,51 @@ function analyzeTrend(
     const insights: TitanInsight[] = [];
 
     // Sort by date ascending
-    const sortedSales = [...dailySales].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const sortedSales = [...dailySales].sort((a, b) => a.date.localeCompare(b.date));
 
-    // Calculate % Trend (Last 7 days vs Previous 7 days) to give user-friendly numbers
-    const recentPeriod = sortedSales.slice(-7);
-    const previousPeriod = sortedSales.slice(-14, -7);
+    // Minimum Visits Guard: protect new/sparse products from premature labeling
+    if (sortedSales.length < 6) return [];
 
-    // If not enough data for previous period comparison, skip (or fallback to slope if really needed, but let's be strict for accuracy)
-    if (previousPeriod.length < 3) return [];
+    const quantities = sortedSales.map(d => d.qty);
+    const trend = calculateWeightedTrend(quantities, { maxVisits: 16, halfLifeVisits: 6 });
 
-    const avgRecent = recentPeriod.reduce((sum, d) => sum + d.qty, 0) / recentPeriod.length;
-    const avgPrev = previousPeriod.reduce((sum, d) => sum + d.qty, 0) / previousPeriod.length;
+    // Weighted average of last 4 visits vs preceding 4-8 visits
+    const recentPeriod = sortedSales.slice(-4);
+    const previousPeriod = sortedSales.slice(-12, -4);
+    if (previousPeriod.length === 0) return [];
 
-    if (avgPrev === 0) return []; // Avoid division by zero
+    const avgRecent = calculateVisitWeightedAverage(recentPeriod.map(d => d.qty), 6);
+    const avgPrev = calculateVisitWeightedAverage(previousPeriod.map(d => d.qty), 6);
+
+    if (avgPrev <= 0) return [];
 
     const changePercent = ((avgRecent - avgPrev) / avgPrev) * 100;
 
-    // Use Slope as a confirmation signal (to ensure it's a trend, not just noise)
-    const slope = calculateSlope(sortedSales.map(d => d.qty));
-
-    // Thresholds: Change > 20% AND Trend aligns
-    if (changePercent < -20 && slope < 0) {
+    // Dying Star: WLS normalizedSlope < -4%/visit AND weighted recent drop > 15%
+    if (trend.normalizedSlope < -0.04 && changePercent < -15) {
         insights.push({
             type: 'TREND_ALERT',
             severity: changePercent < -40 ? 'CRITICAL' : 'HIGH',
             targetProduct: productName,
             targetProductId: productId,
             title: '📉 ดาวร่วง (Dying Star)',
-            description: `ยอดขายลดลง ${Math.abs(changePercent).toFixed(0)}% ในสัปดาห์ล่าสุด (เทียบกับสัปดาห์ก่อน)`,
+            description: `ยอดขายลดลง ${Math.abs(changePercent).toFixed(0)}% ใน 4 รอบล่าสุด (เฉลี่ย ${trend.growthPercentPerVisit.toFixed(1)}%/รอบ)`,
             metricLabel: 'Drop',
             metricValue: changePercent,
-            actionableAdvice: 'พิจารณาจัดโปรโมชั่นกระตุ้นด่วน หรือลดจำนวนการผลิตถาวร'
+            actionableAdvice: 'พิจารณาจัดโปรโมชั่นกระตุ้นด่วน หรือลดจำนวนการผลิตให้สอดคล้องยอดจริง'
         });
-    } else if (changePercent > 20 && slope > 0) {
+    } else if (trend.normalizedSlope > 0.04 && changePercent > 15) {
+        // Rising Star: WLS normalizedSlope > +4%/visit AND weighted recent growth > 15%
         insights.push({
             type: 'TREND_ALERT',
             severity: 'MEDIUM',
             targetProduct: productName,
             targetProductId: productId,
             title: '🚀 ดาวรุ่ง (Rising Star)',
-            description: `ยอดขายโตขึ้น +${changePercent.toFixed(0)}% ในสัปดาห์ล่าสุด`,
+            description: `ยอดขายโตขึ้น +${changePercent.toFixed(0)}% ใน 4 รอบล่าสุด (เฉลี่ย +${trend.growthPercentPerVisit.toFixed(1)}%/รอบ)`,
             metricLabel: 'Growth',
             metricValue: changePercent,
-            actionableAdvice: 'อย่าให้ของขาด! โอกาสทองกำลังมา เติมของให้เต็ม'
+            actionableAdvice: 'อย่าให้ของขาด! โอกาสทองกำลังมา เตรียมสต็อกเพิ่มให้ทันความต้องการ'
         });
     }
 
@@ -293,51 +466,52 @@ function analyzeTrend(
 }
 
 /**
- * 🔗 Module C: Daily Macro Correlation
- * Finds products that surge together (Synchronized) or kill each other (Cannibalization)
+ * 🔗 Module C: Daily Leave-Pair-Out Residual Correlation (v4.2)
+ * Finds true Soulmates and Cannibals after removing common market traffic shocks.
  */
 function analyzeCorrelations(
     targetProduct: { name: string, id: string, sales: DailySales[] },
-    allProducts: { name: string, id: string, sales: DailySales[] }[]
+    allProducts: { name: string, id: string, sales: DailySales[] }[],
+    shopDailyTotals: Map<string, number>
 ): TitanInsight[] {
     const insights: TitanInsight[] = [];
 
-    // Map target sales by date for easy lookup
     const targetMap = new Map(targetProduct.sales.map(s => [s.date, s.qty]));
 
     for (const other of allProducts) {
         if (other.id === targetProduct.id) continue;
 
-        // Align data: Find intersection of dates
-        const dates = other.sales.map(s => s.date).filter(date => targetMap.has(date));
-        if (dates.length < 7) continue; // Tuned: 14 -> 7
+        const otherMap = new Map(other.sales.map(s => [s.date, s.qty]));
+        const residualResult = calculateResidualCorrelation(
+            targetMap,
+            otherMap,
+            shopDailyTotals,
+            8
+        );
 
-        const targetQty = dates.map(d => targetMap.get(d) || 0);
-        const otherQty = dates.map(d => other.sales.find(s => s.date === d)?.qty || 0);
+        if (!residualResult) continue;
+        const r = residualResult.correlation;
 
-        const r = calculatePearsonCorrelation(targetQty, otherQty);
-
-        if (r > 0.7) { // Tuned: 0.75 -> 0.70
+        if (r > 0.55) {
             insights.push({
                 type: 'CORRELATION_MATCH',
                 severity: 'MEDIUM',
                 targetProduct: targetProduct.name,
                 targetProductId: targetProduct.id,
                 title: '💞 คู่แท้ (Soulmate)',
-                description: `ขายดีพร้อมกับ "${other.name}" แทบทุกครั้ง (Correlation ${r.toFixed(2)})`,
+                description: `ขายดีพร้อมกับ "${other.name}" อย่างสม่ำเสมอหลังหักปัจจัยทราฟฟิกร้าน (r = ${r.toFixed(2)}, ${residualResult.commonDays} วันร่วม)`,
                 metricLabel: 'Correlation',
                 metricValue: r,
                 actionableAdvice: `ลองจัดโปรคู่ หรือวางขายใกล้กันกับ ${other.name}`
             });
-        }
-        else if (r < -0.55) { // Tuned: -0.6 -> -0.55
+        } else if (r < -0.45) {
             insights.push({
                 type: 'CORRELATION_MATCH',
                 severity: 'HIGH',
                 targetProduct: targetProduct.name,
                 targetProductId: targetProduct.id,
                 title: '🥊 คู่กัด (Cannibal)',
-                description: `มักจะขายไม่ออก ถ้า "${other.name}" ขายดี (Correlation ${r.toFixed(2)})`,
+                description: `มักจะแย่งยอดขายกันเองกับ "${other.name}" (r = ${r.toFixed(2)}, ${residualResult.commonDays} วันร่วม)`,
                 metricLabel: 'Correlation',
                 metricValue: r,
                 actionableAdvice: `เลี่ยงการผลิตเยอะพร้อมกันกับ ${other.name} หรือจัดโปรแยกกลุ่มลูกค้า`
@@ -354,14 +528,14 @@ function analyzeCorrelations(
 export function runTitanAnalytics(
     salesHistory: ProductSaleLog[],
     products: Product[],
-    daysToAnalyze = 60
+    _daysToAnalyze = 60
 ): TitanInsight[] {
     const insights: TitanInsight[] = [];
 
-    // 1. Preprocess Data: Group by Product & Date
+    // 1. Preprocess Data: Group by Product & Date + build Shop Daily Totals
     const productSalesMap = new Map<string, DailySales[]>();
+    const shopDailyTotals = new Map<string, number>();
 
-    // Helper to check conditions
     const isPayday = (dateStr: string) => {
         const d = new Date(dateStr).getDate();
         return d >= 25 || d <= 5;
@@ -372,46 +546,49 @@ export function runTitanAnalytics(
     };
 
     salesHistory.forEach(log => {
+        const dateKey = (log.saleDate || '').trim().slice(0, 10);
+        if (!dateKey) return;
+        const qty = Number(log.quantitySold) || 0;
+        const rev = Number(log.totalRevenue) || 0;
+
+        shopDailyTotals.set(dateKey, (shopDailyTotals.get(dateKey) || 0) + qty);
+
         if (!productSalesMap.has(log.productId)) {
             productSalesMap.set(log.productId, []);
         }
 
-        // Merge if multiple records per day (shouldn't happen in safe data, but safe to handle)
-        const dayRecord = productSalesMap.get(log.productId)!.find(d => d.date === log.saleDate);
+        const dayRecord = productSalesMap.get(log.productId)!.find(d => d.date === dateKey);
         if (dayRecord) {
-            dayRecord.qty += log.quantitySold;
-            dayRecord.revenue += log.totalRevenue; // Merge revenue
+            dayRecord.qty += qty;
+            dayRecord.revenue += rev;
         } else {
             productSalesMap.get(log.productId)!.push({
-                date: log.saleDate,
-                qty: log.quantitySold,
-                revenue: log.totalRevenue, // Add revenue
+                date: dateKey,
+                qty,
+                revenue: rev,
                 isRainy: log.weatherCondition === 'rain' || log.weatherCondition === 'storm',
-                isPayday: isPayday(log.saleDate),
-                isWeekend: isWeekend(log.saleDate)
+                isPayday: isPayday(dateKey),
+                isWeekend: isWeekend(dateKey)
             });
         }
     });
 
-    // 2. Run Modules in Parallel (conceptually)
+    // 2. Run Modules
     const productList = Array.from(productSalesMap.entries()).map(([id, sales]) => ({
         id,
         name: products.find(p => p.id === id)?.name || 'Unknown',
         sales
     }));
 
-    // Module D: Pareto Removed (User Request)
-
     productList.forEach(p => {
         // Module A: Sensitivity
         insights.push(...analyzeSensitivity(p.name, p.id, p.sales));
 
-        // Module B: Trend
+        // Module B: WLS Normalized Trend
         insights.push(...analyzeTrend(p.name, p.id, p.sales));
 
-        // Module C: Correlation
-        // (Expensive op, limit to top 20% products ideally, but for now run all)
-        insights.push(...analyzeCorrelations(p, productList));
+        // Module C: Leave-Pair-Out Residual Correlation
+        insights.push(...analyzeCorrelations(p, productList, shopDailyTotals));
 
         // Module E: Contextual Trio (Friday/Rain/Weekend)
         insights.push(...analyzeContextualCorrelations(p.name, p.id, p.sales, productList));
