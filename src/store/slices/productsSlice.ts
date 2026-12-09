@@ -19,51 +19,64 @@ export const createProductsSlice: StateCreator<AppState, [], [], ProductsSlice> 
         const dbProduct = {
             name: product.name,
             category: product.category,
-            flavor: product.flavor,
+            flavor: product.flavor ?? null,
             price: product.price,
             cost: product.cost,
-            recipe: product.recipe || null,
+            recipe: product.recipe ?? null,
             variants: product.variants || [],
-            bundle_config: product.bundleConfig || null,
+            bundle_config: product.bundleConfig ?? null,
             is_active: product.isActive !== undefined ? product.isActive : true,
             market_ids: product.marketIds || [],
-            image_url: product.imageUrl || null
+            image_url: product.imageUrl ?? null
         };
 
         const { data, error } = await supabase.from('products').insert(dbProduct).select().single();
         if (error) {
             console.error('Error adding product:', error);
             // Rollback on error
-            set((state) => ({ products: state.products.filter(p => p.id !== tempId) }));
-        } else if (data) {
+            set((state) => ({ products: state.products.filter((p) => p.id !== tempId) }));
+            throw new Error(`เพิ่มเมนูไม่สำเร็จ: ${error.message}`);
+        }
+
+        if (data) {
             set((state) => ({
-                products: state.products.map((p) => p.id === tempId ? mapProduct(data) : p)
+                products: state.products.map((p) => (p.id === tempId ? mapProduct(data) : p))
             }));
         }
     },
 
     updateProduct: async (id, updates) => {
+        const previousProduct = get().products.find((p) => p.id === id);
+
         set((state) => ({
-            products: state.products.map((p) => p.id === id ? { ...p, ...updates } : p)
+            products: state.products.map((p) => (p.id === id ? { ...p, ...updates } : p))
         }));
-        
+
         // Map updates to snake_case for database
-        const dbUpdates: Record<string, any> = {};
+        const dbUpdates: Record<string, unknown> = {};
         if (updates.name !== undefined) dbUpdates.name = updates.name;
         if (updates.price !== undefined) dbUpdates.price = updates.price;
         if (updates.cost !== undefined) dbUpdates.cost = updates.cost;
         if (updates.category !== undefined) dbUpdates.category = updates.category;
-        if (updates.flavor !== undefined) dbUpdates.flavor = updates.flavor;
-        if (updates.recipe !== undefined) dbUpdates.recipe = updates.recipe;
+        if ('flavor' in updates) dbUpdates.flavor = updates.flavor ?? null;
+        if ('recipe' in updates) dbUpdates.recipe = updates.recipe ?? null;
         if (updates.variants !== undefined) dbUpdates.variants = updates.variants;
-        if (updates.bundleConfig !== undefined) dbUpdates.bundle_config = updates.bundleConfig;
+        if ('bundleConfig' in updates) dbUpdates.bundle_config = updates.bundleConfig ?? null;
         if (updates.isActive !== undefined) dbUpdates.is_active = updates.isActive;
         if (updates.marketIds !== undefined) dbUpdates.market_ids = updates.marketIds;
-        if (updates.imageUrl !== undefined) dbUpdates.image_url = updates.imageUrl;
+        if ('imageUrl' in updates) dbUpdates.image_url = updates.imageUrl ?? null;
+
+        if (Object.keys(dbUpdates).length === 0) return;
 
         const { error } = await supabase.from('products').update(dbUpdates).eq('id', id);
         if (error) {
             console.error('[updateProduct] DB update failed:', error);
+            if (previousProduct) {
+                set((state) => ({
+                    products: state.products.map((p) => (p.id === id ? previousProduct : p))
+                }));
+            }
+            throw new Error(`บันทึกเมนูไม่สำเร็จ: ${error.message}`);
         }
     },
 

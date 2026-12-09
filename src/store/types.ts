@@ -157,9 +157,9 @@ export interface ProductsSlice {
     dailyReports: DailyReport[];
     productionForecasts: ProductionForecast[];
 
-    addProduct: (product: Product) => void;
-    updateProduct: (id: string, updates: Partial<Product>) => void;
-    removeProduct: (id: string) => void;
+    addProduct: (product: Product) => Promise<void>;
+    updateProduct: (id: string, updates: Partial<Product>) => Promise<void>;
+    removeProduct: (id: string) => Promise<void>;
 
     // 🆕 Toggle product active/inactive (สวิตช์พักขาย)
     toggleProductActive: (id: string) => Promise<void>;
