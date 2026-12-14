@@ -89,6 +89,8 @@ export interface DayOfWeekAnalysis {
 export interface DailyProductDetail {
     productId: string;
     productName: string;
+    category?: string;
+    variantId?: string;
     variantName?: string;
     quantity: number;
     revenue: number;
@@ -206,6 +208,8 @@ function calculateDailyBreakdownInternal(sales: ProductSaleLog[], inventory: Dai
             day.productMap[productKey] = {
                 productId: s.productId,
                 productName: s.productName,
+                category: s.category,
+                variantId: s.variantId,
                 variantName: s.variantName,
                 marketName: s.marketName,
                 quantity: 0, // Quantity Sold
