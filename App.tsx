@@ -166,22 +166,38 @@ const App: React.FC = () => {
     );
   };
 
+  const PAGE_HEADERS: Record<string, { title: string; subtitle: string; hideHeader?: boolean }> = {
+    dashboard: { title: 'ภาพรวมร้าน', subtitle: 'สรุปผลการดำเนินงานและแนวโน้มเบเกอรี่' },
+    sales: { title: 'ขายหน้าร้าน', subtitle: 'บันทึกยอดขายประจำวันและเชื่อมสต็อกอัตโนมัติ' },
+    menustock: { title: 'สต็อกเมนูรายวัน', subtitle: 'จัดเตรียมและติดตามจำนวนขนมที่ส่งออกไปขาย' },
+    consignment: { title: 'ฝากขาย/ส่งสาขา', subtitle: 'ระบบบริหารจัดการสินค้าฝากขาย' },
+    salesreport: { title: 'รายงานการขาย', subtitle: 'วิเคราะห์ยอดขาย กำไร และพฤติกรรมลูกค้า', hideHeader: true },
+    financials: { title: 'การเงิน (Finance)', subtitle: 'จัดสรรรายรับ หักต้นทุน ค่าน้ำมัน และบริหารหนี้สิน' },
+    production: { title: 'การผลิต (AI)', subtitle: 'วางแผนเตรียมขนมประจำวันด้วยสถิติและคาดการณ์กำไร' },
+    costing: { title: 'คำนวณต้นทุน', subtitle: 'จัดการวัตถุดิบและคำนวณต้นทุนสูตรขนมอย่างแม่นยำ' },
+    promotion: { title: 'ออเดอร์พิเศษ', subtitle: 'Promotion & Snack Box' },
+    inventory: { title: 'สต็อก & จัดซื้อ', subtitle: 'ติดตามวัตถุดิบคงคลังและรายการสั่งซื้อ' },
+    settings: { title: 'ตั้งค่าระบบ', subtitle: 'ข้อมูลร้านค้า ตลาด และค่าพื้นฐานการใช้งาน' },
+  };
+
+  const currentHeader = PAGE_HEADERS[activeTab] || {
+    title: activeTab,
+    subtitle: 'ระบบจัดการร้านเบเกอรี่ Mellow Oven',
+  };
+
   return (
     <ErrorBoundary>
       <Layout activeTab={activeTab} onTabChange={setActiveTab}>
-        <header className="mb-8">
-          <h2 className="text-3xl font-bold text-cafe-800 capitalize">
-            {activeTab === 'financials' ? 'การเงิน (Finance)' :
-              activeTab === 'promotion' ? 'ออเดอร์พิเศษ' :
-                activeTab === 'consignment' ? 'ฝากขาย/ส่งสาขา' :
-                  activeTab === 'sales' ? 'ขายหน้าร้าน' : activeTab}
-          </h2>
-          <p className="text-cafe-500">
-            {activeTab === 'promotion' ? 'Promotion & Snack Box' :
-              activeTab === 'consignment' ? 'ระบบบริหารจัดการสินค้าฝากขาย' :
-                'Manage your bakery efficiently.'}
-          </p>
-        </header>
+        {!currentHeader.hideHeader && (
+          <header className="mb-8">
+            <h2 className="text-3xl font-bold text-cafe-800">
+              {currentHeader.title}
+            </h2>
+            <p className="text-cafe-500">
+              {currentHeader.subtitle}
+            </p>
+          </header>
+        )}
         <PageErrorBoundary>
           {renderContent()}
         </PageErrorBoundary>

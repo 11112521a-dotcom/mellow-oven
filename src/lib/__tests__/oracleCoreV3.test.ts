@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { DailyInventory, Market, ProductSaleLog } from '@/types';
+import type { DailyInventory, Market, Product, ProductSaleLog } from '@/types';
 import {
   incompleteBeta,
   applyBenjaminiHochberg,
@@ -550,6 +550,146 @@ describe('src/lib/oracle/oracleCoreV3 — Zero-Leakage Pattern Engine v3', () =>
         expect(p.analysis).not.toContain('วันวัน');
         expect(p.action).not.toContain('วันวัน');
       }
+    });
+  });
+
+  describe('8. Active Menu & 60-Day Dormancy Filter', () => {
+    it('excludes deleted/paused variants (Layer 1) and SKUs dormant > 60 days (Layer 2) while preserving historical market revenue and supporting includeInactiveSkus', () => {
+      const markets: Market[] = [{ id: 'mkt-a', name: 'ตลาด ก', type: 'market', isActive: true }];
+
+      const products: Product[] = [
+        {
+          id: 'prod-smallcake',
+          name: 'เค้กเล็ก',
+          category: 'เค้ก',
+          price: 30,
+          cost: 12,
+          isActive: true,
+          variants: [
+            // Active recent flavor
+            { id: 'var-choc', name: 'ช็อกโกแลต', price: 30, cost: 12, isActive: true },
+            // Discontinued/paused flavor ("อัลมอนด์")
+            { id: 'var-almond', name: 'อัลมอนด์', price: 30, cost: 12, isActive: false },
+          ],
+        },
+        {
+          id: 'prod-dormant',
+          name: 'คุกกี้เนยสด',
+          category: 'คุกกี้',
+          price: 25,
+          cost: 10,
+          isActive: true, // still active in catalog, but not sold in > 60 days
+        },
+      ];
+
+      const sales: ProductSaleLog[] = [];
+      let expectedTotalRevenue = 0;
+
+      // 1. Discontinued variant: เค้กเล็ก - อัลมอนด์ (strong sunny lift, sold recently within 60 days)
+      for (let i = 0; i < 10; i++) {
+        const date = addUtcDays('2026-11-01', i * 3); // up to 2026-11-28
+        const isSunny = i % 2 === 0;
+        const qty = isSunny ? 15 : 3;
+        expectedTotalRevenue += qty * 30;
+        sales.push(
+          makeSale({
+            id: `alm-${i}`,
+            saleDate: date,
+            marketId: 'mkt-a',
+            marketName: 'ตลาด ก',
+            productId: 'prod-smallcake',
+            productName: 'เค้กเล็ก',
+            variantId: 'var-almond',
+            variantName: 'อัลมอนด์',
+            quantitySold: qty,
+            pricePerUnit: 30,
+            costPerUnit: 12,
+            weatherCondition: isSunny ? 'sunny' : 'cloudy',
+          })
+        );
+      }
+
+      // 2. Active catalog SKU, but dormant > 60 days (sold in Aug-Sep 2026 vs ref 2026-12-15 -> > 60 days ago)
+      for (let i = 0; i < 10; i++) {
+        const date = addUtcDays('2026-08-01', i * 3); // ends 2026-08-28 (> 100 days before 2026-12-15)
+        const isSunny = i % 2 === 0;
+        const qty = isSunny ? 14 : 4;
+        expectedTotalRevenue += qty * 25;
+        sales.push(
+          makeSale({
+            id: `dor-${i}`,
+            saleDate: date,
+            marketId: 'mkt-a',
+            marketName: 'ตลาด ก',
+            productId: 'prod-dormant',
+            productName: 'คุกกี้เนยสด',
+            quantitySold: qty,
+            pricePerUnit: 25,
+            costPerUnit: 10,
+            weatherCondition: isSunny ? 'sunny' : 'cloudy',
+          })
+        );
+      }
+
+      // 3. Active & recently sold variant: เค้กเล็ก - ช็อกโกแลต (sold up to 2026-12-10)
+      for (let i = 0; i < 10; i++) {
+        const date = addUtcDays('2026-11-13', i * 3); // ends 2026-12-10
+        const isSunny = i % 2 === 0;
+        const qty = isSunny ? 18 : 5;
+        expectedTotalRevenue += qty * 30;
+        sales.push(
+          makeSale({
+            id: `choc-${i}`,
+            saleDate: date,
+            marketId: 'mkt-a',
+            marketName: 'ตลาด ก',
+            productId: 'prod-smallcake',
+            productName: 'เค้กเล็ก',
+            variantId: 'var-choc',
+            variantName: 'ช็อกโกแลต',
+            quantitySold: qty,
+            pricePerUnit: 30,
+            costPerUnit: 12,
+            weatherCondition: isSunny ? 'sunny' : 'cloudy',
+          })
+        );
+      }
+
+      // Default filtered run (Layer 1 + Layer 2 at 60 days, referenceDate = 2026-12-15)
+      const filteredSuite = runOracleSuiteInternal({
+        allSales: sales,
+        markets,
+        products,
+        includeInactiveSkus: false,
+        maxInactiveDays: 60,
+        referenceDate: '2026-12-15',
+      });
+
+      expect(filteredSuite.excludedInactiveSkuCount).toBe(2);
+      expect(filteredSuite.analyzedSkuCount).toBe(1);
+      expect(filteredSuite.patterns.some((p) => p.productName.includes('อัลมอนด์'))).toBe(false);
+      expect(filteredSuite.patterns.some((p) => p.productName.includes('คุกกี้เนยสด'))).toBe(false);
+      expect(filteredSuite.patterns.some((p) => p.productName.includes('ช็อกโกแลต'))).toBe(true);
+
+      expect(filteredSuite.marketTitans).toHaveLength(1);
+      expect(filteredSuite.marketTitans[0].totalRevenue).toBe(expectedTotalRevenue);
+      expect(filteredSuite.marketTitans[0].topProduct?.productName).toContain('ช็อกโกแลต');
+      expect(filteredSuite.marketTitans[0].goldenFormula?.productName).not.toContain('อัลมอนด์');
+
+      // With includeInactiveSkus = true -> all 3 SKUs restored
+      const unfilteredSuite = runOracleSuiteInternal({
+        allSales: sales,
+        markets,
+        products,
+        includeInactiveSkus: true,
+        maxInactiveDays: 60,
+        referenceDate: '2026-12-15',
+      });
+
+      expect(unfilteredSuite.excludedInactiveSkuCount).toBe(0);
+      expect(unfilteredSuite.analyzedSkuCount).toBe(3);
+      expect(unfilteredSuite.patterns.some((p) => p.productName.includes('อัลมอนด์'))).toBe(true);
+      expect(unfilteredSuite.patterns.some((p) => p.productName.includes('คุกกี้เนยสด'))).toBe(true);
     });
   });
 });

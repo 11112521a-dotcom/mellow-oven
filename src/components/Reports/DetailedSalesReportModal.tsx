@@ -86,6 +86,9 @@ export const DetailedSalesReportModal: React.FC<DetailedSalesReportModalProps> =
                     dailyInventory,
                     markets,
                     selectedMarketId: selectedMarketId === 'all' ? undefined : selectedMarketId,
+                    products,
+                    maxInactiveDays: 60,
+                    referenceDate: toDate,
                 });
 
                 if (!cancelled) {

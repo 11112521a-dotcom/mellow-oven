@@ -10,7 +10,7 @@
 // - Leave-Pair-Out Residual Combo & Same-Market Traffic-Normalized Cannibalism
 // =============================================================================
 
-import type { DailyInventory, Market, ProductSaleLog } from '@/types';
+import type { DailyInventory, Market, Product, ProductSaleLog } from '@/types';
 import { logGamma } from '@/src/lib/forecasting/statisticalUtils';
 import { THAI_HOLIDAYS } from '@/src/lib/forecasting/thaiCalendar';
 
@@ -88,6 +88,10 @@ export interface OracleSuiteInput {
   dailyInventory?: DailyInventory[];
   markets?: Market[];
   selectedMarketId?: string;
+  products?: Product[];
+  includeInactiveSkus?: boolean;
+  maxInactiveDays?: number;
+  referenceDate?: string; // YYYY-MM-DD
 }
 
 export interface OracleSuiteResult {
@@ -96,6 +100,7 @@ export interface OracleSuiteResult {
   analyzedSkuCount: number;
   verifiedCount: number;
   earlySignalCount: number;
+  excludedInactiveSkuCount: number;
 }
 
 // ============================================================
@@ -595,6 +600,7 @@ interface SkuVisitRow {
   skuKey: string;
   productId: string;
   variantId?: string;
+  variantName?: string;
   productName: string;
   category: string;
   marketId: string;
@@ -667,6 +673,7 @@ function buildAggregatedContext(
     skuKey: string;
     productId: string;
     variantId?: string;
+    variantName?: string;
     productName: string;
     category: string;
     marketId: string;
@@ -737,6 +744,7 @@ function buildAggregatedContext(
         skuKey,
         productId: sale.productId,
         variantId: sale.variantId,
+        variantName: sale.variantName,
         productName: displayName,
         category: sale.category || '',
         marketId,
@@ -881,6 +889,7 @@ function buildAggregatedContext(
         skuKey: r.skuKey,
         productId: r.productId,
         variantId: r.variantId,
+        variantName: r.variantName,
         productName: r.productName,
         category: r.category,
         marketId: r.marketId,
@@ -1505,7 +1514,8 @@ function pearsonCorrelation(x: number[], y: number[]): number | null {
 
 export function runComboV3(
   allSales: ProductSaleLog[],
-  markets?: Market[]
+  markets?: Market[],
+  eligibleSkuKeys?: Set<string> | null
 ): OraclePattern[] {
   const MIN_COMMON = 8;
   const consignmentIds = new Set(
@@ -1561,9 +1571,12 @@ export function runComboV3(
   const patterns: OraclePattern[] = [];
 
   for (let i = 0; i < keys.length; i++) {
+    const idA = keys[i];
+    if (eligibleSkuKeys && !eligibleSkuKeys.has(idA)) continue;
+
     for (let j = i + 1; j < keys.length; j++) {
-      const idA = keys[i];
       const idB = keys[j];
+      if (eligibleSkuKeys && !eligibleSkuKeys.has(idB)) continue;
       const mapA = skuGroupQty.get(idA)!;
       const mapB = skuGroupQty.get(idB)!;
 
@@ -1670,7 +1683,8 @@ export function runComboV3(
 
 export function runCannibalismV3(
   allSales: ProductSaleLog[],
-  markets?: Market[]
+  markets?: Market[],
+  eligibleSkuKeys?: Set<string> | null
 ): OraclePattern[] {
   const MIN_BEFORE = 5;
   const MIN_AFTER = 4;
@@ -1768,10 +1782,12 @@ export function runCannibalismV3(
     );
 
     for (const [newKey, newMeta] of skuEntries) {
+      if (eligibleSkuKeys && !eligibleSkuKeys.has(newKey)) continue;
       const newDailyMap = skuDailyQty.get(newKey)!;
       const introDate = newMeta.firstDate;
 
       for (const [oldKey, oldMeta] of skuEntries) {
+        if (eligibleSkuKeys && !eligibleSkuKeys.has(oldKey)) continue;
         if (oldKey === newKey || oldMeta.firstDate >= introDate) continue;
 
         const oldDailyMap = skuDailyQty.get(oldKey)!;
@@ -1889,7 +1905,8 @@ export function runCannibalismV3(
 export function runMarketTitansV3(
   allSales: ProductSaleLog[],
   markets?: Market[],
-  dailyInventory?: DailyInventory[]
+  dailyInventory?: DailyInventory[],
+  eligibleSkuKeys?: Set<string> | null
 ): MarketTitan[] {
   const consignmentIds = new Set(
     (markets ?? []).filter((m) => m.type === 'consignment').map((m) => m.id)
@@ -1980,9 +1997,9 @@ export function runMarketTitansV3(
       }
     }
 
-    const sortedProducts = Array.from(productStats.entries()).sort(
-      (a, b) => b[1].totalRev - a[1].totalRev
-    );
+    const sortedProducts = Array.from(productStats.entries())
+      .filter(([skuKey]) => !eligibleSkuKeys || eligibleSkuKeys.has(skuKey))
+      .sort((a, b) => b[1].totalRev - a[1].totalRev);
     const topEntry = sortedProducts[0];
     const topProduct = topEntry
       ? {
@@ -2005,13 +2022,16 @@ export function runMarketTitansV3(
     // Mine real v3 patterns strictly scoped to this market (NO fabricated fallback!)
     const ctx = buildAggregatedContext(mSales, markets);
     const marketPatterns: OraclePattern[] = [];
+    const eligibleMarketSkuVisits = new Map<string, SkuVisitRow[]>();
 
-    for (const rows of ctx.skuVisits.values()) {
+    for (const [skuKey, rows] of ctx.skuVisits.entries()) {
+      if (eligibleSkuKeys && !eligibleSkuKeys.has(skuKey)) continue;
+      eligibleMarketSkuVisits.set(skuKey, rows);
       if (rows.length >= 6) {
         marketPatterns.push(...mineSkuExAntePatterns(rows, 3));
       }
     }
-    marketPatterns.push(...mineStockAndWastePatterns(ctx.skuVisits, dailyInventory));
+    marketPatterns.push(...mineStockAndWastePatterns(eligibleMarketSkuVisits, dailyInventory));
 
     const goldenFormula =
       marketPatterns
@@ -2066,6 +2086,113 @@ export function runMarketTitansV3(
 }
 
 // ============================================================
+// 🛡️ 2-LAYER SKU ELIGIBILITY FILTER (CATALOG + RECENCY GATE)
+// ============================================================
+
+function isSkuActiveInCatalog(
+  rows: SkuVisitRow[],
+  productMap: Map<string, Product>
+): boolean {
+  const sample = rows[0];
+  if (!sample) return false;
+
+  const product = productMap.get(sample.productId);
+  if (!product) return false;
+  if (product.isActive === false || product.isHidden === true) return false;
+
+  if (sample.variantId) {
+    const variant = product.variants?.find((v) => v.id === sample.variantId);
+    if (!variant || variant.isActive === false) return false;
+    return true;
+  }
+
+  const matchedVariantName = rows.find((r) => Boolean(r.variantName?.trim()))?.variantName?.trim();
+  if (matchedVariantName && product.variants && product.variants.length > 0) {
+    const normalizedTarget = matchedVariantName.toLowerCase();
+    const variant = product.variants.find(
+      (v) => v.name.trim().toLowerCase() === normalizedTarget
+    );
+    if (!variant || variant.isActive === false) return false;
+    return true;
+  }
+
+  if (
+    product.variants &&
+    product.variants.length > 0 &&
+    product.variants.every((v) => v.isActive === false)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function computeEligibleSkuKeys(
+  ctx: AggregatedContext,
+  input: OracleSuiteInput
+): { eligibleSkuKeys: Set<string> | null; excludedInactiveSkuCount: number } {
+  if (input.includeInactiveSkus === true) {
+    return { eligibleSkuKeys: null, excludedInactiveSkuCount: 0 };
+  }
+
+  const shouldCheckCatalog = Array.isArray(input.products) && input.products.length > 0;
+  const effectiveMaxDays = input.maxInactiveDays ?? (shouldCheckCatalog ? 60 : 0);
+
+  if (!shouldCheckCatalog && effectiveMaxDays <= 0) {
+    return { eligibleSkuKeys: null, excludedInactiveSkuCount: 0 };
+  }
+
+  const productMap = new Map<string, Product>(
+    (input.products ?? []).map((p) => [p.id, p])
+  );
+
+  let latestStoreSaleDate = '';
+  for (const s of ctx.filteredSales) {
+    const d = toYMD(s.saleDate);
+    if (d && d > latestStoreSaleDate) {
+      latestStoreSaleDate = d;
+    }
+  }
+
+  const cleanRefDate = toYMD(input.referenceDate);
+  const effectiveReferenceDate =
+    cleanRefDate && parseUtcDate(cleanRefDate) && cleanRefDate > latestStoreSaleDate
+      ? cleanRefDate
+      : latestStoreSaleDate;
+
+  const eligibleSkuKeys = new Set<string>();
+  let excludedInactiveSkuCount = 0;
+
+  for (const [skuKey, rows] of ctx.skuVisits.entries()) {
+    if (shouldCheckCatalog && !isSkuActiveInCatalog(rows, productMap)) {
+      excludedInactiveSkuCount += 1;
+      continue;
+    }
+
+    let lastSaleDate = '';
+    for (const r of rows) {
+      if (r.date && r.date > lastSaleDate) {
+        lastSaleDate = r.date;
+      }
+    }
+
+    if (
+      effectiveMaxDays > 0 &&
+      lastSaleDate &&
+      effectiveReferenceDate &&
+      diffDaysYmd(effectiveReferenceDate, lastSaleDate) > effectiveMaxDays
+    ) {
+      excludedInactiveSkuCount += 1;
+      continue;
+    }
+
+    eligibleSkuKeys.add(skuKey);
+  }
+
+  return { eligibleSkuKeys, excludedInactiveSkuCount };
+}
+
+// ============================================================
 // 🚀 FULL SUITE ORCHESTRATOR & BACKWARDS-COMPATIBLE WRAPPERS
 // ============================================================
 
@@ -2076,19 +2203,24 @@ export function runOracleSuiteInternal(input: OracleSuiteInput): OracleSuiteResu
     input.selectedMarketId
   );
 
+  const { eligibleSkuKeys, excludedInactiveSkuCount } = computeEligibleSkuKeys(ctx, input);
+
   let analyzedSkuCount = 0;
   const allPatterns: OraclePattern[] = [];
+  const eligibleSkuVisits = new Map<string, SkuVisitRow[]>();
 
-  for (const rows of ctx.skuVisits.values()) {
+  for (const [skuKey, rows] of ctx.skuVisits.entries()) {
+    if (eligibleSkuKeys && !eligibleSkuKeys.has(skuKey)) continue;
+    eligibleSkuVisits.set(skuKey, rows);
     if (rows.length >= 6) {
       analyzedSkuCount += 1;
       allPatterns.push(...mineSkuExAntePatterns(rows, 5));
     }
   }
 
-  allPatterns.push(...mineStockAndWastePatterns(ctx.skuVisits, input.dailyInventory));
-  allPatterns.push(...runComboV3(ctx.filteredSales, input.markets));
-  allPatterns.push(...runCannibalismV3(ctx.filteredSales, input.markets));
+  allPatterns.push(...mineStockAndWastePatterns(eligibleSkuVisits, input.dailyInventory));
+  allPatterns.push(...runComboV3(ctx.filteredSales, input.markets, eligibleSkuKeys));
+  allPatterns.push(...runCannibalismV3(ctx.filteredSales, input.markets, eligibleSkuKeys));
 
   // Deduplicate by pattern id
   const uniqueMap = new Map<string, OraclePattern>();
@@ -2115,7 +2247,8 @@ export function runOracleSuiteInternal(input: OracleSuiteInput): OracleSuiteResu
   const marketTitans = runMarketTitansV3(
     ctx.filteredSales,
     input.markets,
-    input.dailyInventory
+    input.dailyInventory,
+    eligibleSkuKeys
   );
 
   let verifiedCount = 0;
@@ -2131,6 +2264,7 @@ export function runOracleSuiteInternal(input: OracleSuiteInput): OracleSuiteResu
     analyzedSkuCount,
     verifiedCount,
     earlySignalCount,
+    excludedInactiveSkuCount,
   };
 }
 
