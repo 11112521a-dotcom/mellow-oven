@@ -1,25 +1,40 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useStore } from '@/src/store';
-import { Package, Save, Calendar, AlertCircle, Flame, Truck, X, Check, Sparkles, ChevronDown, ChevronUp, Layers, Box, Edit2, RotateCcw, Target, Zap, Trash2, RefreshCw, UtensilsCrossed, Gift, Store } from 'lucide-react';
-import { Product, Variant } from '@/types';
+import {
+    Package,
+    Save,
+    Calendar,
+    Flame,
+    Truck,
+    X,
+    Check,
+    ChevronDown,
+    ChevronUp,
+    Layers,
+    Edit2,
+    Target,
+    Trash2,
+    RefreshCw,
+    UtensilsCrossed,
+    Store,
+    Sparkles
+} from 'lucide-react';
+import { Product } from '@/types';
 import { useDraftStorage } from '@/src/hooks/useFormDraft';
-
-// Type for flattened product/variant item
-interface InventoryItem {
-    id: string;           // unique key: productId or productId-variantId
-    productId: string;
-    variantId?: string;
-    name: string;         // Display name
-    parentName?: string;  // If variant, show parent name
-    category: string;
-    isVariant: boolean;
-}
+import { NumberInput } from '@/src/components/ui/NumberInput';
+import { getCategoryIcon } from '@/src/lib/menu/menuUtils';
+import {
+    computeStockGroupTotals,
+    filterMenuGroupsBySelection,
+    partitionMenuGroups
+} from '@/src/lib/pos/stockSalesLayoutUtils';
+import { StockInventoryItem, StockItemCard } from './StockItemCard';
 
 // Confirmation Modal Component
 const ConfirmModal: React.FC<{
     isOpen: boolean;
     onClose: () => void;
-    onConfirm: () => void | Promise<void>;  // Allow async
+    onConfirm: () => void | Promise<void>;
     title: string;
     message: React.ReactNode;
     confirmText?: string;
@@ -29,7 +44,7 @@ const ConfirmModal: React.FC<{
 
     if (!isOpen) return null;
 
-    const bgColor = type === 'production' ? 'from-blue-500 to-indigo-600' : 'from-amber-500 to-orange-600';
+    const accentBg = type === 'production' ? 'bg-sky-600' : 'bg-[#B45309]';
     const Icon = type === 'production' ? Flame : Truck;
 
     const handleConfirm = async () => {
@@ -43,42 +58,37 @@ const ConfirmModal: React.FC<{
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden animate-in zoom-in-95 duration-200">
-                {/* Header */}
-                <div className={`bg-gradient-to-r ${bgColor} p-6 text-white`}>
-                    <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
-                            <Icon size={24} />
-                        </div>
-                        <h2 className="text-xl font-bold">{title}</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/45 backdrop-blur-xs">
+            <div className="bg-[#FFFBF5] border border-[#E7DDD1] rounded-3xl shadow-2xl max-w-md w-full overflow-hidden">
+                <div className="p-5 bg-[#F6EFE6] border-b border-[#E7DDD1] flex items-center gap-3">
+                    <div className={`w-10 h-10 ${accentBg} text-white rounded-xl flex items-center justify-center`}>
+                        <Icon size={20} />
                     </div>
+                    <h2 className="text-lg font-bold text-[#2C1E16]">{title}</h2>
                 </div>
 
-                {/* Body */}
-                <div className="p-6">
-                    <div className="text-gray-600">{message}</div>
-                </div>
+                <div className="p-5 text-sm text-stone-700">{message}</div>
 
-                {/* Footer */}
-                <div className="flex gap-3 p-4 bg-gray-50 border-t">
+                <div className="flex gap-3 p-4 bg-[#F6EFE6] border-t border-[#E7DDD1]">
                     <button
+                        type="button"
                         onClick={onClose}
                         disabled={isLoading}
-                        className="flex-1 px-4 py-3 bg-gray-100 hover:bg-gray-200 rounded-xl font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="flex-1 min-h-[44px] px-4 py-2.5 bg-white border border-[#E7DDD1] hover:bg-stone-50 rounded-xl font-bold text-stone-600 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                        <X size={18} />
+                        <X size={16} />
                         ยกเลิก
                     </button>
                     <button
+                        type="button"
                         onClick={handleConfirm}
                         disabled={isLoading}
-                        className={`flex-1 px-4 py-3 bg-gradient-to-r ${bgColor} text-white rounded-xl font-medium transition-all hover:shadow-lg flex items-center justify-center gap-2 disabled:opacity-50`}
+                        className={`flex-1 min-h-[44px] px-4 py-2.5 ${accentBg} text-white rounded-xl font-bold transition-all hover:opacity-90 flex items-center justify-center gap-2 disabled:opacity-50`}
                     >
                         {isLoading ? (
-                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                         ) : (
-                            <Check size={18} />
+                            <Check size={16} />
                         )}
                         {isLoading ? 'กำลังทำ...' : confirmText}
                     </button>
@@ -92,13 +102,13 @@ const ConfirmModal: React.FC<{
 const BulkActionModal: React.FC<{
     isOpen: boolean;
     onClose: () => void;
-    onConfirm: () => void | Promise<void>;  // Allow async
+    onConfirm: () => void | Promise<void>;
     title: string;
     icon: React.ReactNode;
-    gradient: string;
+    accentClass: string;
     children: React.ReactNode;
     confirmText?: string;
-}> = ({ isOpen, onClose, onConfirm, title, icon, gradient, children, confirmText = 'ยืนยัน' }) => {
+}> = ({ isOpen, onClose, onConfirm, title, icon, accentClass, children, confirmText = 'ยืนยัน' }) => {
     const [isLoading, setIsLoading] = React.useState(false);
 
     if (!isOpen) return null;
@@ -106,50 +116,44 @@ const BulkActionModal: React.FC<{
     const handleConfirm = async () => {
         setIsLoading(true);
         try {
-            await onConfirm();  // Wait for async to complete
+            await onConfirm();
         } finally {
             setIsLoading(false);
-            // Note: onClose is already called inside confirmBulkAction via setBulkActionModal(null)
         }
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[80vh] overflow-hidden animate-in zoom-in-95 duration-200">
-                {/* Header */}
-                <div className={`bg-gradient-to-r ${gradient} p-5 text-white`}>
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
-                            {icon}
-                        </div>
-                        <h2 className="text-lg font-bold">{title}</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/45 backdrop-blur-xs">
+            <div className="bg-[#FFFBF5] border border-[#E7DDD1] rounded-3xl shadow-2xl max-w-lg w-full max-h-[85vh] overflow-hidden flex flex-col">
+                <div className="p-5 bg-[#F6EFE6] border-b border-[#E7DDD1] flex items-center gap-3">
+                    <div className={`w-10 h-10 ${accentClass} text-white rounded-xl flex items-center justify-center shrink-0`}>
+                        {icon}
                     </div>
+                    <h2 className="text-lg font-bold text-[#2C1E16] truncate">{title}</h2>
                 </div>
 
-                {/* Body */}
-                <div className="p-4 max-h-[50vh] overflow-y-auto">
-                    {children}
-                </div>
+                <div className="p-5 overflow-y-auto flex-1">{children}</div>
 
-                {/* Footer */}
-                <div className="flex gap-3 p-4 bg-gray-50 border-t">
+                <div className="flex gap-3 p-4 bg-[#F6EFE6] border-t border-[#E7DDD1]">
                     <button
+                        type="button"
                         onClick={onClose}
                         disabled={isLoading}
-                        className="flex-1 px-4 py-3 bg-gray-100 hover:bg-gray-200 rounded-xl font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="flex-1 min-h-[44px] px-4 py-2.5 bg-white border border-[#E7DDD1] hover:bg-stone-50 rounded-xl font-bold text-stone-600 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                        <X size={18} />
+                        <X size={16} />
                         ยกเลิก
                     </button>
                     <button
+                        type="button"
                         onClick={handleConfirm}
                         disabled={isLoading}
-                        className={`flex-1 px-4 py-3 bg-gradient-to-r ${gradient} text-white rounded-xl font-medium transition-all hover:shadow-lg flex items-center justify-center gap-2 disabled:opacity-50`}
+                        className={`flex-1 min-h-[44px] px-4 py-2.5 ${accentClass} text-white rounded-xl font-bold transition-all hover:opacity-90 flex items-center justify-center gap-2 disabled:opacity-50`}
                     >
                         {isLoading ? (
-                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                         ) : (
-                            <Check size={18} />
+                            <Check size={16} />
                         )}
                         {isLoading ? 'กำลังทำ...' : confirmText}
                     </button>
@@ -159,11 +163,11 @@ const BulkActionModal: React.FC<{
     );
 };
 
-// Edit Inventory Modal Component
+// Edit Inventory Modal Component (Zero Sticky Zero)
 const EditInventoryModal: React.FC<{
     isOpen: boolean;
     onClose: () => void;
-    onSave: (producedQty: number, toShopQty: number, freeQty: number, wasteQty: number) => void | Promise<void>;  // Allow async
+    onSave: (producedQty: number, toShopQty: number, freeQty: number, wasteQty: number) => void | Promise<void>;
     itemName: string;
     currentProduced: number;
     currentTransfer: number;
@@ -200,115 +204,114 @@ const EditInventoryModal: React.FC<{
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden animate-in zoom-in-95 duration-200">
-                {/* Header */}
-                <div className="bg-gradient-to-r from-purple-500 to-indigo-600 p-6 text-white">
-                    <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
-                            <Edit2 size={24} />
-                        </div>
-                        <div>
-                            <h2 className="text-xl font-bold">แก้ไขข้อมูล</h2>
-                            <p className="text-white/80 text-sm">{itemName}</p>
-                        </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/45 backdrop-blur-xs">
+            <div className="bg-[#FFFBF5] border border-[#E7DDD1] rounded-3xl shadow-2xl max-w-md w-full overflow-hidden">
+                <div className="p-5 bg-[#F6EFE6] border-b border-[#E7DDD1] flex items-center gap-3">
+                    <div className="w-10 h-10 bg-[#B45309] text-white rounded-xl flex items-center justify-center shrink-0">
+                        <Edit2 size={18} />
+                    </div>
+                    <div className="min-w-0">
+                        <h2 className="text-lg font-bold text-[#2C1E16]">แก้ไขตัวเลขสต็อก</h2>
+                        <p className="text-xs text-stone-600 truncate">{itemName}</p>
                     </div>
                 </div>
 
-                {/* Body */}
-                <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
-                    <div className="bg-gray-50 p-3 rounded-xl text-sm text-gray-600">
-                        📦 ของเก่า (เมื่อวาน): <strong>{stockYesterday}</strong> ชิ้น
+                <div className="p-5 space-y-4 max-h-[65vh] overflow-y-auto">
+                    <div className="bg-white border border-[#E7DDD1] p-3 rounded-xl text-xs text-stone-600 tabular-nums flex items-center justify-between">
+                        <span>📦 ของเก่า (เมื่อวาน)</span>
+                        <strong className="text-sm text-[#2C1E16]">{stockYesterday} ชิ้น</strong>
                     </div>
 
-                    <div className="space-y-3">
-                        <div className="bg-blue-50 p-4 rounded-xl border border-blue-200">
-                            <label className="flex items-center gap-2 text-sm font-medium text-blue-700 mb-2">
-                                <Flame size={16} /> ผลิตแล้ว
+                    <div className="grid grid-cols-2 gap-3">
+                        <div className="bg-sky-50/70 p-3 rounded-xl border border-sky-200">
+                            <label className="flex items-center gap-1.5 text-xs font-bold text-sky-900 mb-1.5">
+                                <Flame size={14} className="text-sky-600" /> ผลิตแล้ว
                             </label>
-                            <input
-                                type="number"
+                            <NumberInput
                                 value={produced}
-                                onChange={e => setProduced(Math.max(0, parseInt(e.target.value) || 0))}
-                                className="w-full p-3 text-lg font-bold text-center border-2 border-blue-200 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+                                min={0}
                                 disabled={isLoading}
+                                onChange={(val) => setProduced(Math.max(0, val))}
+                                className="w-full p-2.5 text-base font-bold text-center bg-white border border-sky-200 rounded-xl tabular-nums outline-none focus:border-sky-500"
                             />
                         </div>
 
-                        <div className="bg-violet-50 p-4 rounded-xl border border-violet-200">
-                            <label className="flex items-center gap-2 text-sm font-medium text-violet-700 mb-2">
-                                <Truck size={16} /> ส่งไปร้าน
+                        <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200">
+                            <label className="flex items-center gap-1.5 text-xs font-bold text-amber-900 mb-1.5">
+                                <Truck size={14} className="text-[#B45309]" /> ส่งไปร้าน
                             </label>
-                            <input
-                                type="number"
+                            <NumberInput
                                 value={transfer}
-                                onChange={e => setTransfer(Math.max(0, parseInt(e.target.value) || 0))}
-                                className="w-full p-3 text-lg font-bold text-center border-2 border-violet-200 rounded-xl focus:border-violet-500 focus:ring-2 focus:ring-violet-200"
+                                min={0}
                                 disabled={isLoading}
+                                onChange={(val) => setTransfer(Math.max(0, val))}
+                                className="w-full p-2.5 text-base font-bold text-center bg-white border border-amber-200 rounded-xl tabular-nums outline-none focus:border-[#B45309]"
                             />
                         </div>
 
-                        <div className="grid grid-cols-2 gap-3">
-                            <div className="bg-violet-50 p-4 rounded-xl border border-violet-200">
-                                <label className="flex items-center gap-2 text-sm font-medium text-violet-700 mb-2">
-                                    <UtensilsCrossed size={16} /> กินแจก
-                                </label>
-                                <input
-                                    type="number"
-                                    value={free}
-                                    onChange={e => setFree(Math.max(0, parseInt(e.target.value) || 0))}
-                                    className="w-full p-2 text-lg font-bold text-center border-2 border-violet-200 rounded-xl focus:border-violet-500 focus:ring-2 focus:ring-violet-200"
-                                    disabled={isLoading}
-                                />
-                            </div>
+                        <div className="bg-violet-50/70 p-3 rounded-xl border border-violet-200">
+                            <label className="flex items-center gap-1.5 text-xs font-bold text-violet-900 mb-1.5">
+                                <UtensilsCrossed size={14} className="text-violet-600" /> กินแจก
+                            </label>
+                            <NumberInput
+                                value={free}
+                                min={0}
+                                disabled={isLoading}
+                                onChange={(val) => setFree(Math.max(0, val))}
+                                className="w-full p-2.5 text-base font-bold text-center bg-white border border-violet-200 rounded-xl tabular-nums outline-none focus:border-violet-500"
+                            />
+                        </div>
 
-                            <div className="bg-red-50 p-4 rounded-xl border border-red-200">
-                                <label className="flex items-center gap-2 text-sm font-medium text-red-700 mb-2">
-                                    <Trash2 size={16} /> เสีย
-                                </label>
-                                <input
-                                    type="number"
-                                    value={waste}
-                                    onChange={e => setWaste(Math.max(0, parseInt(e.target.value) || 0))}
-                                    className="w-full p-2 text-lg font-bold text-center border-2 border-red-200 rounded-xl focus:border-red-500 focus:ring-2 focus:ring-red-200"
-                                    disabled={isLoading}
-                                />
-                            </div>
+                        <div className="bg-rose-50/70 p-3 rounded-xl border border-rose-200">
+                            <label className="flex items-center gap-1.5 text-xs font-bold text-[#BE123C] mb-1.5">
+                                <Trash2 size={14} /> เสีย
+                            </label>
+                            <NumberInput
+                                value={waste}
+                                min={0}
+                                disabled={isLoading}
+                                onChange={(val) => setWaste(Math.max(0, val))}
+                                className="w-full p-2.5 text-base font-bold text-center bg-white border border-rose-200 rounded-xl tabular-nums outline-none focus:border-[#BE123C]"
+                            />
                         </div>
                     </div>
 
-                    {/* Preview */}
-                    <div className="grid grid-cols-2 gap-3 pt-2">
+                    <div className="grid grid-cols-2 gap-3 pt-1 tabular-nums">
                         <div className="bg-emerald-50 p-3 rounded-xl text-center border border-emerald-200">
-                            <p className="text-xs text-emerald-600">สต็อกวันนี้</p>
-                            <p className="text-2xl font-black text-emerald-700">{todayStock}</p>
+                            <p className="text-xs text-[#047857] font-semibold">สต็อกรวมวันนี้</p>
+                            <p className="text-2xl font-extrabold text-[#047857]">{todayStock}</p>
                         </div>
-                        <div className={`p-3 rounded-xl text-center border ${leftover < 0 ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>
-                            <p className={`text-xs ${leftover < 0 ? 'text-red-600' : 'text-amber-600'}`}>เหลือที่บ้าน (Est.)</p>
-                            <p className={`text-2xl font-black ${leftover < 0 ? 'text-red-600' : 'text-amber-700'}`}>{leftover}</p>
+                        <div className={`p-3 rounded-xl text-center border ${leftover < 0 ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'}`}>
+                            <p className={`text-xs font-semibold ${leftover < 0 ? 'text-[#BE123C]' : 'text-amber-800'}`}>
+                                เหลือที่บ้าน
+                            </p>
+                            <p className={`text-2xl font-extrabold ${leftover < 0 ? 'text-[#BE123C]' : 'text-[#B45309]'}`}>
+                                {leftover}
+                            </p>
                         </div>
                     </div>
                 </div>
 
-                {/* Footer */}
-                <div className="flex gap-3 p-4 bg-gray-50 border-t">
+                <div className="flex gap-3 p-4 bg-[#F6EFE6] border-t border-[#E7DDD1]">
                     <button
+                        type="button"
                         onClick={onClose}
                         disabled={isLoading}
-                        className="flex-1 px-4 py-3 bg-gray-100 hover:bg-gray-200 rounded-xl font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="flex-1 min-h-[44px] px-4 py-2.5 bg-white border border-[#E7DDD1] hover:bg-stone-50 rounded-xl font-bold text-stone-600 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                        <X size={18} />
+                        <X size={16} />
                         ยกเลิก
                     </button>
                     <button
+                        type="button"
                         onClick={handleSave}
                         disabled={isLoading}
-                        className="flex-1 px-4 py-3 bg-gradient-to-r from-purple-500 to-indigo-600 text-white rounded-xl font-medium transition-all hover:shadow-lg flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="flex-1 min-h-[44px] px-4 py-2.5 bg-[#B45309] hover:bg-amber-800 text-white rounded-xl font-bold transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                     >
                         {isLoading ? (
-                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                         ) : (
-                            <Save size={18} />
+                            <Save size={16} />
                         )}
                         {isLoading ? 'กำลังบันทึก...' : 'บันทึก'}
                     </button>
@@ -318,14 +321,25 @@ const EditInventoryModal: React.FC<{
     );
 };
 
-
 export const MenuStockPlanner: React.FC = () => {
-    const { products, markets, dailyInventory, fetchDailyInventory, upsertDailyInventory, bulkUpsertDailyInventory, getYesterdayStock } = useStore();
+    const {
+        products,
+        markets,
+        dailyInventory,
+        fetchDailyInventory,
+        upsertDailyInventory,
+        bulkUpsertDailyInventory,
+        getYesterdayStock
+    } = useStore();
 
     const [businessDate, setBusinessDate] = useState(() => new Date().toISOString().split('T')[0]);
     const [selectedMarketId, setSelectedMarketId] = useState<string>('');
-    const [isSaving, setIsSaving] = useState(false);
+    const [, setIsSaving] = useState(false);
     const [draftRestored, setDraftRestored] = useState(false);
+    const [selectedMenuFilter, setSelectedMenuFilter] = useState<string>('all');
+
+    // Default expanded: store ONLY collapsed group IDs so all variant groups open by default!
+    const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
     // Draft storage for auto-save (market isolated)
     const draftKey = `menu-stock-${businessDate}${selectedMarketId ? `-${selectedMarketId}` : ''}`;
@@ -333,16 +347,13 @@ export const MenuStockPlanner: React.FC = () => {
         pendingProduction: Record<string, number>;
         pendingTransfer: Record<string, number>;
         pendingWaste: Record<string, number>;
-        pendingFree: Record<string, number>; // กินแจก consolidated
+        pendingFree: Record<string, number>;
     }>(draftKey);
 
-    // Pending inputs BEFORE confirm (resets after confirm)
     const [pendingProduction, setPendingProduction] = useState<Record<string, number>>({});
     const [pendingTransfer, setPendingTransfer] = useState<Record<string, number>>({});
     const [pendingWaste, setPendingWaste] = useState<Record<string, number>>({});
-    const [pendingFree, setPendingFree] = useState<Record<string, number>>({}); // กินแจก consolidated
-
-    const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+    const [pendingFree, setPendingFree] = useState<Record<string, number>>({});
 
     // Modal States
     const [confirmModal, setConfirmModal] = useState<{
@@ -355,10 +366,9 @@ export const MenuStockPlanner: React.FC = () => {
         value: number;
     } | null>(null);
 
-    // Edit Modal State
     const [editModal, setEditModal] = useState<{
         isOpen: boolean;
-        item: InventoryItem;
+        item: StockInventoryItem;
         currentProduced: number;
         currentTransfer: number;
         currentFree: number;
@@ -366,10 +376,30 @@ export const MenuStockPlanner: React.FC = () => {
         stockYesterday: number;
     } | null>(null);
 
-    // Bulk Fill State (for filling all variants at once)
     const [bulkProduction, setBulkProduction] = useState<Record<string, number>>({});
-    const [bulkTransfer, setBulkTransfer] = useState<Record<string, number>>({});
-    const [bulkTarget, setBulkTarget] = useState<Record<string, number>>({}); // NEW: Target Input State
+    const [bulkTarget, setBulkTarget] = useState<Record<string, number>>({});
+
+    const [targetModal, setTargetModal] = useState<{
+        isOpen: boolean;
+        productId: string;
+        productName: string;
+        targetValue: number;
+        items: {
+            item: StockInventoryItem;
+            stockYesterday: number;
+            confirmedProduction: number;
+            neededProduction: number;
+            wasteQty?: number;
+        }[];
+    } | null>(null);
+
+    const [bulkActionModal, setBulkActionModal] = useState<{
+        isOpen: boolean;
+        type: 'produceAll' | 'sendAll';
+        productId: string;
+        productName: string;
+        items: { item: StockInventoryItem; value: number; label: string }[];
+    } | null>(null);
 
     // Auto-save draft when pending values change
     useEffect(() => {
@@ -386,11 +416,11 @@ export const MenuStockPlanner: React.FC = () => {
 
     // Restore draft on mount, date change, or market change
     useEffect(() => {
-        // Reset state first to prevent cross-market draft bleeding
         setPendingProduction({});
         setPendingTransfer({});
         setPendingWaste({});
         setPendingFree({});
+        setSelectedMenuFilter('all');
 
         const draft = loadDraft();
         if (draft) {
@@ -413,12 +443,11 @@ export const MenuStockPlanner: React.FC = () => {
                 Object.keys(draft.pendingFree || {}).length > 0;
             if (hasData) {
                 setDraftRestored(true);
-                setTimeout(() => setDraftRestored(false), 5000); // Hide after 5s
+                setTimeout(() => setDraftRestored(false), 5000);
             }
         }
-    }, [businessDate, selectedMarketId, loadDraft]); // Re-run when date or market changes
+    }, [businessDate, selectedMarketId, loadDraft]);
 
-    // Clear draft after successful save
     const handleClearDraft = useCallback(() => {
         clearDraft();
         setPendingProduction({});
@@ -428,42 +457,20 @@ export const MenuStockPlanner: React.FC = () => {
         setDraftRestored(false);
     }, [clearDraft]);
 
-    // Target Production Modal State
-    const [targetModal, setTargetModal] = useState<{
-        isOpen: boolean;
-        productId: string;
-        productName: string;
-        targetValue: number;
-        items: { item: InventoryItem; stockYesterday: number; confirmedProduction: number; neededProduction: number; wasteQty?: number }[];
-    } | null>(null);
-
-    // Bulk Action Modal State (Produce All / Send All)
-    const [bulkActionModal, setBulkActionModal] = useState<{
-        isOpen: boolean;
-        type: 'produceAll' | 'sendAll';
-        productId: string;
-        productName: string;
-        items: { item: InventoryItem; value: number; label: string }[];
-    } | null>(null);
-
     // Flatten products with variants into a single list
-    const inventoryItems: InventoryItem[] = useMemo(() => {
-        const items: InventoryItem[] = [];
-        if (!selectedMarketId) return items; // 🆕 Force market selection
-        
-        products.forEach(product => {
-            // 🆕 Skip inactive products (พักขาย)
+    const inventoryItems: StockInventoryItem[] = useMemo(() => {
+        const items: StockInventoryItem[] = [];
+        if (!selectedMarketId) return items;
+
+        products.forEach((product) => {
             if (product.isActive === false) return;
 
-            // Filter by market selection (Hide if product has specific markets and selectedMarketId is not one of them)
             if (product.marketIds && product.marketIds.length > 0 && selectedMarketId) {
                 if (!product.marketIds.includes(selectedMarketId)) return;
             }
 
             if (product.variants && product.variants.length > 0) {
-                // Product has variants - add each variant
-                product.variants.forEach(variant => {
-                    // 🆕 Skip inactive variants (พักขาย)
+                product.variants.forEach((variant) => {
                     if (variant.isActive === false) return;
 
                     items.push({
@@ -477,7 +484,6 @@ export const MenuStockPlanner: React.FC = () => {
                     });
                 });
             } else {
-                // Product without variants - add the product itself
                 items.push({
                     id: product.id,
                     productId: product.id,
@@ -491,18 +497,32 @@ export const MenuStockPlanner: React.FC = () => {
     }, [products, selectedMarketId]);
 
     // Group items by parent product for display
-    const groupedItems = useMemo(() => {
-        const groups: Map<string, { product: Product; items: InventoryItem[] }> = new Map();
+    const allGroups = useMemo(() => {
+        const list: Array<{ product: Product; items: StockInventoryItem[]; hasVariants: boolean }> = [];
 
-        products.forEach(product => {
-            const items = inventoryItems.filter(item => item.productId === product.id);
+        products.forEach((product) => {
+            const items = inventoryItems.filter((item) => item.productId === product.id);
             if (items.length > 0) {
-                groups.set(product.id, { product, items });
+                list.push({
+                    product,
+                    items,
+                    hasVariants: items.some((i) => i.isVariant)
+                });
             }
         });
 
-        return groups;
+        return list;
     }, [products, inventoryItems]);
+
+    const visibleGroups = useMemo(
+        () => filterMenuGroupsBySelection(allGroups, selectedMenuFilter),
+        [allGroups, selectedMenuFilter]
+    );
+
+    const { singleGroups, variantGroups } = useMemo(
+        () => partitionMenuGroups(visibleGroups),
+        [visibleGroups]
+    );
 
     useEffect(() => {
         fetchDailyInventory(businessDate);
@@ -511,14 +531,16 @@ export const MenuStockPlanner: React.FC = () => {
         fetchDailyInventory(yesterday.toISOString().split('T')[0]);
     }, [businessDate, fetchDailyInventory]);
 
-    const getYesterdayForItem = useCallback((item: InventoryItem) =>
-        getYesterdayStock(item.productId, businessDate, item.variantId),
-    [getYesterdayStock, businessDate]);
+    const getYesterdayForItem = useCallback(
+        (item: StockInventoryItem) =>
+            getYesterdayStock(item.productId, businessDate, item.variantId),
+        [getYesterdayStock, businessDate]
+    );
 
     // O(1) Lookup Maps
     const inventoryMap = useMemo(() => {
-        const map = new Map<string, typeof dailyInventory[0]>();
-        dailyInventory.forEach(d => {
+        const map = new Map<string, (typeof dailyInventory)[0]>();
+        dailyInventory.forEach((d) => {
             const key = `${d.businessDate}|${d.productId}|${d.variantId || ''}|${d.marketId || ''}`;
             map.set(key, d);
         });
@@ -527,7 +549,7 @@ export const MenuStockPlanner: React.FC = () => {
 
     const totalToShopMap = useMemo(() => {
         const map = new Map<string, number>();
-        dailyInventory.forEach(d => {
+        dailyInventory.forEach((d) => {
             if (d.marketId) {
                 const key = `${d.businessDate}|${d.productId}|${d.variantId || ''}`;
                 map.set(key, (map.get(key) || 0) + (d.toShopQty || 0));
@@ -536,75 +558,131 @@ export const MenuStockPlanner: React.FC = () => {
         return map;
     }, [dailyInventory]);
 
-    // Get SAVED record from DB (HOME POOL)
-    const getHomeRecord = useCallback((item: InventoryItem) => {
-        const key = `${businessDate}|${item.productId}|${item.variantId || ''}|`;
-        const saved = inventoryMap.get(key);
-        return saved || {
-            producedQty: 0,
-            wasteQty: 0,
-            eatQty: 0,      
-            giveawayQty: 0, 
-            stockYesterday: getYesterdayForItem(item)
-        };
-    }, [inventoryMap, businessDate, getYesterdayForItem]);
+    const getHomeRecord = useCallback(
+        (item: StockInventoryItem) => {
+            const key = `${businessDate}|${item.productId}|${item.variantId || ''}|`;
+            const saved = inventoryMap.get(key);
+            return (
+                saved || {
+                    producedQty: 0,
+                    wasteQty: 0,
+                    eatQty: 0,
+                    giveawayQty: 0,
+                    stockYesterday: getYesterdayForItem(item)
+                }
+            );
+        },
+        [inventoryMap, businessDate, getYesterdayForItem]
+    );
 
     const getSavedRecord = getHomeRecord;
 
-    // Get SAVED record from DB (MARKET SPECIFIC)
-    const getMarketRecord = useCallback((item: InventoryItem, marketId: string) => {
-        if (!marketId) return { toShopQty: 0, soldQty: 0, unsoldShop: 0, wasteQty: 0, eatQty: 0, giveawayQty: 0 };
-        const key = `${businessDate}|${item.productId}|${item.variantId || ''}|${marketId}`;
-        const saved = inventoryMap.get(key);
-        return saved || {
-            toShopQty: 0,
-            soldQty: 0,
-            unsoldShop: 0,
-            wasteQty: 0,
-            eatQty: 0,
-            giveawayQty: 0
-        };
-    }, [inventoryMap, businessDate]);
-
-    // Get Total Transfer across all markets
-    const getTotalToShop = useCallback((item: InventoryItem) => {
-        const key = `${businessDate}|${item.productId}|${item.variantId || ''}`;
-        return totalToShopMap.get(key) || 0;
-    }, [totalToShopMap, businessDate]);
-
-    // Calculate today's stock = yesterday + ALL confirmed production (HOME)
-    const getTodayStock = useCallback((item: InventoryItem) => {
-        const home = getHomeRecord(item);
-        const stockYesterday = home.stockYesterday ?? getYesterdayForItem(item);
-        const confirmedProduction = home.producedQty || 0;
-        return stockYesterday + confirmedProduction;
-    }, [getHomeRecord, getYesterdayForItem]);
-
-    // Calculate leftover = today stock - ALL confirmed transfers - waste - กินแจก
-    const calculateLeftover = useCallback((item: InventoryItem) => {
-        const todayStock = getTodayStock(item);
-        const home = getHomeRecord(item);
-        const totalTransfer = getTotalToShop(item);
-        const confirmedWaste = home.wasteQty || 0;
-        const confirmedFree = (home.eatQty || 0) + (home.giveawayQty || 0);
-        return todayStock - totalTransfer - confirmedWaste - confirmedFree;
-    }, [getTodayStock, getHomeRecord, getTotalToShop]);
-
-    // Toggle group expansion
-    const toggleGroup = useCallback((productId: string) => {
-        setExpandedGroups(prev => {
-            const newSet = new Set(prev);
-            if (newSet.has(productId)) {
-                newSet.delete(productId);
-            } else {
-                newSet.add(productId);
+    const getMarketRecord = useCallback(
+        (item: StockInventoryItem, marketId: string) => {
+            if (!marketId) {
+                return { toShopQty: 0, soldQty: 0, unsoldShop: 0, wasteQty: 0, eatQty: 0, giveawayQty: 0 };
             }
-            return newSet;
+            const key = `${businessDate}|${item.productId}|${item.variantId || ''}|${marketId}`;
+            const saved = inventoryMap.get(key);
+            return (
+                saved || {
+                    toShopQty: 0,
+                    soldQty: 0,
+                    unsoldShop: 0,
+                    wasteQty: 0,
+                    eatQty: 0,
+                    giveawayQty: 0
+                }
+            );
+        },
+        [inventoryMap, businessDate]
+    );
+
+    const getTotalToShop = useCallback(
+        (item: StockInventoryItem) => {
+            const key = `${businessDate}|${item.productId}|${item.variantId || ''}`;
+            return totalToShopMap.get(key) || 0;
+        },
+        [totalToShopMap, businessDate]
+    );
+
+    const getTodayStock = useCallback(
+        (item: StockInventoryItem) => {
+            const home = getHomeRecord(item);
+            const stockYesterday = home.stockYesterday ?? getYesterdayForItem(item);
+            const confirmedProduction = home.producedQty || 0;
+            return stockYesterday + confirmedProduction;
+        },
+        [getHomeRecord, getYesterdayForItem]
+    );
+
+    const calculateLeftover = useCallback(
+        (item: StockInventoryItem) => {
+            const todayStock = getTodayStock(item);
+            const home = getHomeRecord(item);
+            const totalTransfer = getTotalToShop(item);
+            const confirmedWaste = home.wasteQty || 0;
+            const confirmedFree = (home.eatQty || 0) + (home.giveawayQty || 0);
+            return todayStock - totalTransfer - confirmedWaste - confirmedFree;
+        },
+        [getTodayStock, getHomeRecord, getTotalToShop]
+    );
+
+    const getItemSnapshot = useCallback(
+        (item: StockInventoryItem) => {
+            const home = getHomeRecord(item);
+            const stockYesterday = home.stockYesterday ?? getYesterdayForItem(item);
+            const confirmedProduction = home.producedQty || 0;
+            const confirmedTransfer = getMarketRecord(item, selectedMarketId).toShopQty || 0;
+            const confirmedWaste = home.wasteQty || 0;
+            const confirmedFree = (home.eatQty || 0) + (home.giveawayQty || 0);
+            const todayStock = stockYesterday + confirmedProduction;
+            const leftover = calculateLeftover(item);
+
+            return {
+                stockYesterday,
+                confirmedProduction,
+                confirmedTransfer,
+                confirmedWaste,
+                confirmedFree,
+                todayStock,
+                leftover
+            };
+        },
+        [getHomeRecord, getYesterdayForItem, getMarketRecord, selectedMarketId, calculateLeftover]
+    );
+
+    const pageSummary = useMemo(
+        () => computeStockGroupTotals(inventoryItems.map(getItemSnapshot)),
+        [inventoryItems, getItemSnapshot]
+    );
+
+    const toggleGroup = useCallback((productId: string) => {
+        setCollapsedGroups((prev) => {
+            const next = new Set(prev);
+            if (next.has(productId)) {
+                next.delete(productId);
+            } else {
+                next.add(productId);
+            }
+            return next;
         });
     }, []);
 
-    // Handle Production Confirmation
-    const handleProductionConfirm = useCallback((item: InventoryItem, value: number) => {
+    const areAnyVariantGroupsExpanded = useMemo(
+        () => variantGroups.some((g) => !collapsedGroups.has(g.product.id)),
+        [variantGroups, collapsedGroups]
+    );
+
+    const handleToggleAllVariantGroups = () => {
+        if (areAnyVariantGroupsExpanded) {
+            setCollapsedGroups(new Set(variantGroups.map((g) => g.product.id)));
+        } else {
+            setCollapsedGroups(new Set());
+        }
+    };
+
+    const handleProductionConfirm = useCallback((item: StockInventoryItem, value: number) => {
         if (value <= 0) return;
         setConfirmModal({
             isOpen: true,
@@ -617,8 +695,7 @@ export const MenuStockPlanner: React.FC = () => {
         });
     }, []);
 
-    // Handle Transfer Confirmation
-    const handleTransferConfirm = useCallback((item: InventoryItem, value: number) => {
+    const handleTransferConfirm = useCallback((item: StockInventoryItem, value: number) => {
         if (value <= 0) return;
         setConfirmModal({
             isOpen: true,
@@ -631,43 +708,41 @@ export const MenuStockPlanner: React.FC = () => {
         });
     }, []);
 
-    // Handle Edit Save with confirmation
-    const handleEditSave = async (producedQty: number, toShopQty: number, freeQty: number, wasteQty: number) => {
-
-        if (!editModal) {
-            console.error('[handleEditSave] editModal is null! Cannot save.');
-            return;
-        }
+    const handleEditSave = async (
+        producedQty: number,
+        toShopQty: number,
+        freeQty: number,
+        wasteQty: number
+    ) => {
+        if (!editModal) return;
 
         const item = editModal.item;
         const stockYesterday = editModal.stockYesterday;
 
         setIsSaving(true);
         try {
-            // 🛡️ 1. อัปเดตแถวของที่บ้าน (Home Pool) - ยอดผลิต, ของเสียที่บ้าน, กินแจกที่บ้าน
             await upsertDailyInventory({
                 businessDate,
                 productId: item.productId,
                 variantId: item.variantId || null,
-                marketId: null, // HOME
+                marketId: null,
                 stockYesterday,
-                producedQty: producedQty, // ใช้ยอดผลิตที่แก้ไขจาก Modal
+                producedQty,
                 toShopQty: 0,
-                wasteQty: wasteQty,       // ใช้ของเสียที่แก้ไขจาก Modal
+                wasteQty,
                 soldQty: 0,
-                eatQty: freeQty,          // ใช้กินแจกที่แก้ไขจาก Modal
+                eatQty: freeQty,
                 giveawayQty: 0
             });
 
-            // 🛡️ 2. อัปเดตแถวของหน้าร้าน (Market Pool) - ยอดโอนไปร้าน
             if (selectedMarketId) {
                 const marketRecord = getMarketRecord(item, selectedMarketId);
                 await upsertDailyInventory({
                     businessDate,
                     productId: item.productId,
                     variantId: item.variantId || null,
-                    marketId: selectedMarketId, // MARKET SPECIFIC
-                    toShopQty: toShopQty,       // ใช้ยอดส่งร้านที่แก้ไขจาก Modal
+                    marketId: selectedMarketId,
+                    toShopQty,
                     producedQty: 0,
                     stockYesterday: 0,
                     soldQty: marketRecord.soldQty || 0,
@@ -686,19 +761,20 @@ export const MenuStockPlanner: React.FC = () => {
         }
     };
 
-    // ==================== BULK ACTION HANDLERS ====================
+    const openTargetModal = (
+        productId: string,
+        productName: string,
+        items: StockInventoryItem[],
+        initialTarget?: number
+    ) => {
+        const targetValue = initialTarget || 15;
 
-    // Open Target Production Modal
-    const openTargetModal = (productId: string, productName: string, items: InventoryItem[], initialTarget?: number) => {
-        const targetValue = initialTarget || 15; // Use passed value or default 15
-
-        const targetItems = items.map(item => {
+        const targetItems = items.map((item) => {
             const home = getHomeRecord(item);
             const stockYesterday = home.stockYesterday ?? getYesterdayForItem(item);
             const confirmedProduction = home.producedQty || 0;
             const wasteQty = home.wasteQty || 0;
             const totalStock = stockYesterday + confirmedProduction;
-            // 🛡️ PHASE 1 FIX #3: Subtract waste from actual sellable stock
             const actualSellableStock = totalStock - wasteQty;
             const neededProduction = Math.max(0, targetValue - actualSellableStock);
             return {
@@ -719,13 +795,11 @@ export const MenuStockPlanner: React.FC = () => {
         });
     };
 
-    // Calculate needed production for target
     const calculateTargetProduction = (targetValue: number) => {
         if (!targetModal) return;
 
-        const updatedItems = targetModal.items.map(itemData => {
+        const updatedItems = targetModal.items.map((itemData) => {
             const totalStock = itemData.stockYesterday + itemData.confirmedProduction;
-            // 🛡️ PHASE 1 FIX #3: Subtract waste from actual sellable stock
             const wasteQty = itemData.wasteQty || 0;
             const actualSellableStock = totalStock - wasteQty;
             const needed = Math.max(0, targetValue - actualSellableStock);
@@ -735,13 +809,12 @@ export const MenuStockPlanner: React.FC = () => {
         setTargetModal({ ...targetModal, targetValue, items: updatedItems });
     };
 
-    // Confirm Target Production - set pending production for all items
     const confirmTargetProduction = () => {
         if (!targetModal) return;
 
-        targetModal.items.forEach(itemData => {
+        targetModal.items.forEach((itemData) => {
             if (itemData.neededProduction > 0) {
-                setPendingProduction(prev => ({
+                setPendingProduction((prev) => ({
                     ...prev,
                     [itemData.item.id]: itemData.neededProduction
                 }));
@@ -751,34 +824,22 @@ export const MenuStockPlanner: React.FC = () => {
         setTargetModal(null);
     };
 
-    // Open Produce All Modal
-    const openProduceAllModal = (productId: string, productName: string, items: InventoryItem[], produceValue: number) => {
-        const modalItems = items.map(item => ({
-            item,
-            value: produceValue,
-            label: `${item.name}: ผลิต ${produceValue} ชิ้น`
-        }));
-
-        setBulkActionModal({
-            isOpen: true,
-            type: 'produceAll',
-            productId,
-            productName,
-            items: modalItems
-        });
-    };
-
-    // Open Send All Modal
-    const openSendAllModal = (productId: string, productName: string, items: InventoryItem[]) => {
-        const modalItems = items.map(item => {
+    const openSendAllModal = (
+        productId: string,
+        productName: string,
+        items: StockInventoryItem[]
+    ) => {
+        const modalItems = items.map((item) => {
             const saved = getSavedRecord(item);
             const stockYesterday = saved.stockYesterday ?? getYesterdayForItem(item);
-            // FIX: Only use CONFIRMED values from DB, NOT pending inputs
             const confirmedStock = stockYesterday + (saved.producedQty || 0);
             const alreadySent = getTotalToShop(item);
             const homeWaste = saved.wasteQty || 0;
             const homeFree = (saved.eatQty || 0) + (saved.giveawayQty || 0);
-            const availableStock = Math.max(0, confirmedStock - alreadySent - homeWaste - homeFree);
+            const availableStock = Math.max(
+                0,
+                confirmedStock - alreadySent - homeWaste - homeFree
+            );
             return {
                 item,
                 value: availableStock,
@@ -795,69 +856,75 @@ export const MenuStockPlanner: React.FC = () => {
         });
     };
 
-    // Confirm Bulk Action (Produce All / Send All) - 🚀 PHASE 2: BATCH RPC!
     const confirmBulkAction = async () => {
         if (!bulkActionModal) return;
 
         setIsSaving(true);
-
         try {
-            // 🛡️ PHASE 1 FIX #1: Silent Fetch - Get latest data before processing
             await fetchDailyInventory(businessDate);
 
-            // 🌟 FIX STALE CLOSURE: Read fresh state directly from Zustand store
             const freshState = useStore.getState();
             const freshDailyInventory = freshState.dailyInventory;
             const freshGetYesterdayStock = freshState.getYesterdayStock;
 
-            // Build fresh O(1) lookup maps from the fetched data
-            const freshInventoryMap = new Map<string, typeof freshDailyInventory[0]>();
-            freshDailyInventory.forEach(d => {
+            const freshInventoryMap = new Map<string, (typeof freshDailyInventory)[0]>();
+            freshDailyInventory.forEach((d) => {
                 const key = `${d.businessDate}|${d.productId}|${d.variantId || ''}|${d.marketId || ''}`;
                 freshInventoryMap.set(key, d);
             });
 
             const freshTotalToShopMap = new Map<string, number>();
-            freshDailyInventory.forEach(d => {
+            freshDailyInventory.forEach((d) => {
                 if (d.marketId) {
                     const key = `${d.businessDate}|${d.productId}|${d.variantId || ''}`;
-                    freshTotalToShopMap.set(key, (freshTotalToShopMap.get(key) || 0) + (d.toShopQty || 0));
+                    freshTotalToShopMap.set(
+                        key,
+                        (freshTotalToShopMap.get(key) || 0) + (d.toShopQty || 0)
+                    );
                 }
             });
 
-            // Construct fresh local helpers
-            const getFreshHomeRecord = (item: InventoryItem) => {
+            const getFreshHomeRecord = (item: StockInventoryItem) => {
                 const key = `${businessDate}|${item.productId}|${item.variantId || ''}|`;
                 const saved = freshInventoryMap.get(key);
-                return saved || {
-                    producedQty: 0,
-                    wasteQty: 0,
-                    eatQty: 0,
-                    giveawayQty: 0,
-                    stockYesterday: freshGetYesterdayStock(item.productId, businessDate, item.variantId)
-                };
+                return (
+                    saved || {
+                        producedQty: 0,
+                        wasteQty: 0,
+                        eatQty: 0,
+                        giveawayQty: 0,
+                        stockYesterday: freshGetYesterdayStock(
+                            item.productId,
+                            businessDate,
+                            item.variantId
+                        )
+                    }
+                );
             };
 
-            const getFreshMarketRecord = (item: InventoryItem, marketId: string) => {
-                if (!marketId) return { toShopQty: 0, soldQty: 0, unsoldShop: 0, wasteQty: 0, eatQty: 0, giveawayQty: 0 };
+            const getFreshMarketRecord = (item: StockInventoryItem, marketId: string) => {
+                if (!marketId) {
+                    return { toShopQty: 0, soldQty: 0, unsoldShop: 0, wasteQty: 0, eatQty: 0, giveawayQty: 0 };
+                }
                 const key = `${businessDate}|${item.productId}|${item.variantId || ''}|${marketId}`;
                 const saved = freshInventoryMap.get(key);
-                return saved || {
-                    toShopQty: 0,
-                    soldQty: 0,
-                    unsoldShop: 0,
-                    wasteQty: 0,
-                    eatQty: 0,
-                    giveawayQty: 0
-                };
+                return (
+                    saved || {
+                        toShopQty: 0,
+                        soldQty: 0,
+                        unsoldShop: 0,
+                        wasteQty: 0,
+                        eatQty: 0,
+                        giveawayQty: 0
+                    }
+                );
             };
 
-            const getFreshTotalToShop = (item: InventoryItem) => {
+            const getFreshTotalToShop = (item: StockInventoryItem) => {
                 const key = `${businessDate}|${item.productId}|${item.variantId || ''}`;
                 return freshTotalToShopMap.get(key) || 0;
             };
 
-            // 🚀 PHASE 2: Build batch records array (instead of loop upsert)
             const batchRecords: Array<{
                 businessDate: string;
                 productId: string;
@@ -868,35 +935,30 @@ export const MenuStockPlanner: React.FC = () => {
                 toShopQty: number;
                 wasteQty: number;
                 soldQty: number;
-                eatQty: number;      // NEW
-                giveawayQty: number; // NEW
+                eatQty: number;
+                giveawayQty: number;
                 stockYesterday: number;
             }> = [];
 
             for (const { item, value } of bulkActionModal.items) {
-                if (value <= 0) {
-                    continue;
-                }
+                if (value <= 0) continue;
 
-                // 🛡️ PHASE 1 FIX #2: Zombie Check - Skip products that no longer exist
-                const productExists = products.find(p => p.id === item.productId);
-                if (!productExists) {
-                    console.warn(`[confirmBulkAction] Skipped zombie product: ${item.productId}`);
-                    continue;
-                }
+                const productExists = products.find((p) => p.id === item.productId);
+                if (!productExists) continue;
 
                 const home = getFreshHomeRecord(item);
                 const market = getFreshMarketRecord(item, selectedMarketId);
-                const stockYesterday = home.stockYesterday ?? freshGetYesterdayStock(item.productId, businessDate, item.variantId);
+                const stockYesterday =
+                    home.stockYesterday ??
+                    freshGetYesterdayStock(item.productId, businessDate, item.variantId);
 
                 if (bulkActionModal.type === 'produceAll') {
-                    // ADD to existing production (HOME POOL)
                     batchRecords.push({
                         businessDate,
                         productId: item.productId,
                         variantId: item.variantId || null,
                         variantName: item.isVariant ? item.name : null,
-                        marketId: undefined, // HOME
+                        marketId: undefined,
                         producedQty: (home.producedQty || 0) + value,
                         toShopQty: 0,
                         wasteQty: home.wasteQty || 0,
@@ -906,21 +968,18 @@ export const MenuStockPlanner: React.FC = () => {
                         stockYesterday
                     });
                 } else if (bulkActionModal.type === 'sendAll') {
-                    // ADD to existing transfer with safety check (MARKET SPECIFIC)
                     const totalProduced = stockYesterday + (home.producedQty || 0);
                     const alreadySentToAllMarkets = getFreshTotalToShop(item);
                     const alreadySentToThisMarket = market.toShopQty || 0;
-                    const wasteQty = home.wasteQty || 0;  
-                    const eatQty = home.eatQty || 0;      
-                    const giveawayQty = home.giveawayQty || 0; 
+                    const wasteQty = home.wasteQty || 0;
+                    const eatQty = home.eatQty || 0;
+                    const giveawayQty = home.giveawayQty || 0;
 
-                    // Available = Total - Sent to ALL - Waste - Eat - Giveaway
-                    const availableStock = Math.max(0, totalProduced - alreadySentToAllMarkets - wasteQty - eatQty - giveawayQty);
+                    const availableStock = Math.max(
+                        0,
+                        totalProduced - alreadySentToAllMarkets - wasteQty - eatQty - giveawayQty
+                    );
                     const safeTransfer = Math.min(value, availableStock);
-
-                    console.log(`[confirmBulkAction] sendAll calc:`, {
-                        totalProduced, alreadySentToAllMarkets, wasteQty, eatQty, giveawayQty, availableStock, safeTransfer, value
-                    });
 
                     if (safeTransfer > 0) {
                         batchRecords.push({
@@ -928,7 +987,7 @@ export const MenuStockPlanner: React.FC = () => {
                             productId: item.productId,
                             variantId: item.variantId || null,
                             variantName: item.isVariant ? item.name : null,
-                            marketId: selectedMarketId || undefined, // MARKET SPECIFIC
+                            marketId: selectedMarketId || undefined,
                             producedQty: 0,
                             toShopQty: alreadySentToThisMarket + safeTransfer,
                             wasteQty: market.wasteQty || 0,
@@ -941,15 +1000,11 @@ export const MenuStockPlanner: React.FC = () => {
                 }
             }
 
-
-            // 🚀 PHASE 2: Single batch bulkUpsertDailyInventory call
             if (batchRecords.length > 0) {
                 await bulkUpsertDailyInventory(batchRecords);
             }
 
-            // Refresh data
             await fetchDailyInventory(businessDate);
-
         } catch (error) {
             console.error('[confirmBulkAction] Error:', error);
             alert('เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง');
@@ -959,11 +1014,10 @@ export const MenuStockPlanner: React.FC = () => {
         }
     };
 
-    // Apply confirmed action - ADD to existing values in DB
     const applyConfirmedAction = async () => {
         if (!confirmModal) return;
 
-        const item = inventoryItems.find(i => i.id === confirmModal.itemId);
+        const item = inventoryItems.find((i) => i.id === confirmModal.itemId);
         if (!item) return;
 
         const home = getHomeRecord(item);
@@ -971,10 +1025,8 @@ export const MenuStockPlanner: React.FC = () => {
         const stockYesterday = home.stockYesterday ?? getYesterdayForItem(item);
 
         if (confirmModal.type === 'production') {
-            // ADD to existing production (HOME POOL)
             const newProducedQty = (home.producedQty || 0) + confirmModal.value;
-            // Reset pending production input
-            setPendingProduction(prev => {
+            setPendingProduction((prev) => {
                 const updated = { ...prev };
                 delete updated[item.id];
                 return updated;
@@ -984,21 +1036,19 @@ export const MenuStockPlanner: React.FC = () => {
                 businessDate,
                 productId: item.productId,
                 variantId: item.variantId,
-                marketId: undefined, // HOME
+                marketId: undefined,
                 variantName: item.isVariant ? item.name : undefined,
                 producedQty: newProducedQty,
                 toShopQty: 0,
-                wasteQty: home.wasteQty || 0,   
-                soldQty: 0,      
+                wasteQty: home.wasteQty || 0,
+                soldQty: 0,
                 eatQty: home.eatQty || 0,
                 giveawayQty: home.giveawayQty || 0,
                 stockYesterday
             });
         } else {
-            // ADD to existing transfer (MARKET POOL)
             const newToShopQty = (market.toShopQty || 0) + confirmModal.value;
-            // Reset pending transfer input
-            setPendingTransfer(prev => {
+            setPendingTransfer((prev) => {
                 const updated = { ...prev };
                 delete updated[item.id];
                 return updated;
@@ -1008,24 +1058,22 @@ export const MenuStockPlanner: React.FC = () => {
                 businessDate,
                 productId: item.productId,
                 variantId: item.variantId,
-                marketId: selectedMarketId || undefined, // MARKET
+                marketId: selectedMarketId || undefined,
                 variantName: item.isVariant ? item.name : undefined,
                 producedQty: 0,
                 toShopQty: newToShopQty,
-                wasteQty: market.wasteQty || 0,   
-                soldQty: market.soldQty || 0,      
+                wasteQty: market.wasteQty || 0,
+                soldQty: market.soldQty || 0,
                 eatQty: market.eatQty || 0,
                 giveawayQty: market.giveawayQty || 0,
                 stockYesterday: 0
             });
         }
 
-        // Refetch to get updated values
         await fetchDailyInventory(businessDate);
     };
 
-    // Handle กินแจก (Free) Confirmation - consolidated eat+giveaway
-    const handleFreeConfirm = async (item: InventoryItem, value: number) => {
+    const handleFreeConfirm = async (item: StockInventoryItem, value: number) => {
         if (value <= 0) return;
 
         const home = getHomeRecord(item);
@@ -1035,19 +1083,18 @@ export const MenuStockPlanner: React.FC = () => {
             businessDate,
             productId: item.productId,
             variantId: item.variantId,
-            marketId: undefined, // HOME
+            marketId: undefined,
             variantName: item.isVariant ? item.name : undefined,
             producedQty: home.producedQty || 0,
             toShopQty: 0,
             wasteQty: home.wasteQty || 0,
             soldQty: 0,
-            eatQty: (home.eatQty || 0) + value,       // ADD to existing (consolidated)
+            eatQty: (home.eatQty || 0) + value,
             giveawayQty: home.giveawayQty || 0,
             stockYesterday
         });
 
-        // Clear pending input
-        setPendingFree(prev => {
+        setPendingFree((prev) => {
             const updated = { ...prev };
             delete updated[item.id];
             return updated;
@@ -1056,8 +1103,7 @@ export const MenuStockPlanner: React.FC = () => {
         await fetchDailyInventory(businessDate);
     };
 
-    // Handle Waste Confirmation - Items discarded at home (before shop)
-    const handleWasteConfirm = async (item: InventoryItem, value: number) => {
+    const handleWasteConfirm = async (item: StockInventoryItem, value: number) => {
         if (value <= 0) return;
 
         const home = getHomeRecord(item);
@@ -1067,19 +1113,18 @@ export const MenuStockPlanner: React.FC = () => {
             businessDate,
             productId: item.productId,
             variantId: item.variantId,
-            marketId: undefined, // HOME
+            marketId: undefined,
             variantName: item.isVariant ? item.name : undefined,
             producedQty: home.producedQty || 0,
             toShopQty: 0,
-            wasteQty: (home.wasteQty || 0) + value, // ADD to existing waste
+            wasteQty: (home.wasteQty || 0) + value,
             soldQty: 0,
             eatQty: home.eatQty || 0,
             giveawayQty: home.giveawayQty || 0,
             stockYesterday
         });
 
-        // Clear pending waste input
-        setPendingWaste(prev => {
+        setPendingWaste((prev) => {
             const updated = { ...prev };
             delete updated[item.id];
             return updated;
@@ -1088,12 +1133,13 @@ export const MenuStockPlanner: React.FC = () => {
         await fetchDailyInventory(businessDate);
     };
 
-
-    // Bulk Production - Smart Logic (Add Value OR Fill to Target)
-    const handleBulkProductionConfirm = async (productId: string, value: number, targetValue: number = 0) => {
-        // Condition 1: Add Value Mode (Priority) - if value is entered, just add it
+    const handleBulkProductionConfirm = async (
+        productId: string,
+        value: number,
+        targetValue = 0
+    ) => {
         if (value > 0) {
-            const items = inventoryItems.filter(i => i.productId === productId);
+            const items = inventoryItems.filter((i) => i.productId === productId);
             const recordsToUpsert = [];
             for (const item of items) {
                 const saved = getSavedRecord(item);
@@ -1104,10 +1150,10 @@ export const MenuStockPlanner: React.FC = () => {
                     productId: item.productId,
                     variantId: item.variantId || undefined,
                     variantName: item.isVariant ? item.name : undefined,
-                    marketId: undefined, // HOME
-                    producedQty: (saved.producedQty || 0) + value, // ADD mode
+                    marketId: undefined,
+                    producedQty: (saved.producedQty || 0) + value,
                     toShopQty: 0,
-                    wasteQty: saved.wasteQty || 0,   // PRESERVE existing waste
+                    wasteQty: saved.wasteQty || 0,
                     soldQty: 0,
                     stockYesterday
                 });
@@ -1115,25 +1161,21 @@ export const MenuStockPlanner: React.FC = () => {
             if (recordsToUpsert.length > 0) {
                 await bulkUpsertDailyInventory(recordsToUpsert);
             }
-            // Clear bulk input
-            setBulkProduction(prev => {
+            setBulkProduction((prev) => {
                 const updated = { ...prev };
                 delete updated[productId];
                 return updated;
             });
-        }
-        // Condition 2: Fill to Target Mode - if value is empty/0 but target is set
-        else if (targetValue > 0) {
-            const items = inventoryItems.filter(i => i.productId === productId);
+        } else if (targetValue > 0) {
+            const items = inventoryItems.filter((i) => i.productId === productId);
             const recordsToUpsert = [];
             for (const item of items) {
                 const saved = getSavedRecord(item);
                 const stockYesterday = saved.stockYesterday ?? getYesterdayForItem(item);
                 const currentStock = stockYesterday + (saved.producedQty || 0);
-                const waste = (saved.wasteQty || 0) + (saved.eatQty || 0) + (saved.giveawayQty || 0);
+                const waste =
+                    (saved.wasteQty || 0) + (saved.eatQty || 0) + (saved.giveawayQty || 0);
                 const actualStock = currentStock - waste;
-
-                // Calculate how much more we need to reach target
                 const needed = Math.max(0, targetValue - actualStock);
 
                 if (needed > 0) {
@@ -1142,10 +1184,10 @@ export const MenuStockPlanner: React.FC = () => {
                         productId: item.productId,
                         variantId: item.variantId || undefined,
                         variantName: item.isVariant ? item.name : undefined,
-                        marketId: undefined, // HOME
-                        producedQty: (saved.producedQty || 0) + needed, // Add ONLY what's needed
+                        marketId: undefined,
+                        producedQty: (saved.producedQty || 0) + needed,
                         toShopQty: 0,
-                        wasteQty: saved.wasteQty || 0,   // PRESERVE existing waste
+                        wasteQty: saved.wasteQty || 0,
                         soldQty: 0,
                         stockYesterday
                     });
@@ -1154,9 +1196,7 @@ export const MenuStockPlanner: React.FC = () => {
             if (recordsToUpsert.length > 0) {
                 await bulkUpsertDailyInventory(recordsToUpsert);
             }
-            // Clear target input (optional, or keep it to show target?) -> Let's keep it based on user behavior usually
-            // But maybe clear it to indicate action done? Let's clear for feedback
-            setBulkTarget(prev => {
+            setBulkTarget((prev) => {
                 const updated = { ...prev };
                 delete updated[productId];
                 return updated;
@@ -1166,571 +1206,376 @@ export const MenuStockPlanner: React.FC = () => {
         await fetchDailyInventory(businessDate);
     };
 
-    // Bulk Transfer - Apply same transfer value to ALL variants of a product
-    const handleBulkTransferConfirm = async (productId: string, value: number) => {
-        if (value <= 0) return;
-
-        const items = inventoryItems.filter(i => i.productId === productId);
-        const recordsToUpsert = [];
-
-        for (const item of items) {
-            const market = getMarketRecord(item, selectedMarketId);
-
-            recordsToUpsert.push({
-                businessDate,
-                productId: item.productId,
-                variantId: item.variantId || undefined,
-                variantName: item.isVariant ? item.name : undefined,
-                marketId: selectedMarketId || undefined, // MARKET SPECIFIC
-                producedQty: 0,
-                toShopQty: (market.toShopQty || 0) + value,
-                wasteQty: market.wasteQty || 0,   
-                soldQty: market.soldQty || 0,     
-                eatQty: market.eatQty || 0,
-                giveawayQty: market.giveawayQty || 0,
-                stockYesterday: 0
-            });
-        }
-
-        if (recordsToUpsert.length > 0) {
-            await bulkUpsertDailyInventory(recordsToUpsert);
-        }
-
-        // Clear bulk input
-        setBulkTransfer(prev => {
-            const updated = { ...prev };
-            delete updated[productId];
-            return updated;
-        });
-
-        await fetchDailyInventory(businessDate);
-    };
-
-    // Render COMPACT card for single products (no variants) - Mobile Friendly!
-    const renderCompactCard = (item: InventoryItem) => {
-        const saved = getSavedRecord(item);
-        const stockYesterday = saved.stockYesterday ?? getYesterdayForItem(item);
-        const confirmedProduction = saved.producedQty || 0;
-        const confirmedTransfer = getMarketRecord(item, selectedMarketId).toShopQty || 0;
-        const confirmedWaste = saved.wasteQty || 0;
-        const confirmedEat = saved.eatQty || 0;
-        const confirmedGiveaway = saved.giveawayQty || 0;
-        const confirmedFree = confirmedEat + confirmedGiveaway; // backward compat
-        const todayStock = stockYesterday + confirmedProduction;
-        const leftover = calculateLeftover(item);
-        const pendingProd = pendingProduction[item.id] || 0;
-        const pendingTrans = pendingTransfer[item.id] || 0;
-
+    const renderStockCardNode = (item: StockInventoryItem, isNested: boolean, product?: Product) => {
+        const snap = getItemSnapshot(item);
         return (
-            <div key={item.id} className="bg-white rounded-xl shadow-sm border border-cafe-100 overflow-hidden">
-                {/* Header Row - Dark Style */}
-                <div className="px-4 py-3 bg-gradient-to-r from-cafe-600 to-cafe-700 text-white flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                        <span className="font-bold text-white">{item.name}</span>
-                        <span className="text-[10px] text-cafe-100 bg-white/20 px-2 py-0.5 rounded-full">{item.category}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs">
-                        <span className="text-white/80">เก่า: <b>{stockYesterday}</b></span>
-                        <span className="text-emerald-100 bg-emerald-500/20 px-2 py-0.5 rounded-full font-bold border border-emerald-500/30">รวม: {todayStock}</span>
-                        <span className={`font-bold px-2 py-0.5 rounded-full border ${leftover < 0 ? 'text-white bg-red-500/80 border-red-400' : 'text-amber-100 bg-amber-500/20 border-amber-500/30'}`}>เหลือ: {leftover}</span>
-                        <button
-                            onClick={() => setEditModal({
-                                isOpen: true,
-                                item,
-                                currentProduced: confirmedProduction,
-                                currentTransfer: confirmedTransfer,
-                                currentFree: confirmedFree,
-                                currentWaste: confirmedWaste,
-                                stockYesterday
-                            })}
-                            className="p-1 text-white/80 hover:bg-white/20 rounded transition-colors"
-                            title="แก้ไขข้อมูล"
-                        >
-                            <Edit2 size={14} />
-                        </button>
-                    </div>
-                </div>
-
-                {/* Action Row - Compact */}
-                <div className="flex flex-wrap gap-2 p-3">
-                    {/* Production */}
-                    <div className="flex items-center gap-1 bg-blue-50 rounded-lg px-2 py-1 flex-1 min-w-[140px]">
-                        <Flame size={14} className="text-blue-500" />
-                        <span className="text-xs text-blue-700">ผลิต</span>
-                        {confirmedProduction > 0 && <span className="text-xs text-blue-600">+{confirmedProduction}</span>}
-                        <input
-                            type="number"
-                            className="w-12 text-center text-sm font-bold bg-white border border-blue-200 rounded ml-auto"
-                            value={pendingProd || ''}
-                            onChange={e => setPendingProduction(prev => ({ ...prev, [item.id]: Math.max(0, parseInt(e.target.value) || 0) }))}
-                            placeholder="0"
-                        />
-                        <button
-                            onClick={() => handleProductionConfirm(item, pendingProd)}
-                            disabled={pendingProd <= 0}
-                            className="p-1 bg-blue-500 text-white rounded disabled:opacity-50"
-                        >
-                            <Check size={14} />
-                        </button>
-                    </div>
-
-                    {/* Transfer & Send All */}
-                    <div className="flex items-center gap-1 flex-1 min-w-[140px]">
-                        <div className="flex items-center gap-1 bg-violet-50 rounded-lg px-2 py-1 flex-1">
-                            <Truck size={14} className="text-violet-500" />
-                            <span className="text-xs text-violet-700">ส่ง</span>
-                            {confirmedTransfer > 0 && <span className="text-xs text-violet-600">+{confirmedTransfer}</span>}
-                            <input
-                                type="number"
-                                className="w-12 text-center text-sm font-bold bg-white border border-violet-200 rounded ml-auto"
-                                value={pendingTrans || ''}
-                                onChange={e => setPendingTransfer(prev => ({ ...prev, [item.id]: Math.max(0, parseInt(e.target.value) || 0) }))}
-                                placeholder="0"
-                            />
-                            <button
-                                onClick={() => handleTransferConfirm(item, pendingTrans)}
-                                disabled={pendingTrans <= 0}
-                                className="p-1 bg-violet-500 text-white rounded disabled:opacity-50"
-                            >
-                                <Check size={14} />
-                            </button>
-                        </div>
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                openSendAllModal(item.productId, item.name, [item]);
-                            }}
-                            className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white text-xs rounded-lg font-medium hover:shadow-md transition-all whitespace-nowrap self-stretch"
-                            title="ส่งของที่เหลือทั้งหมด"
-                        >
-                            <Truck size={14} />
-                            ส่งทั้งหมด
-                        </button>
-                    </div>
-
-                    {/* กินแจก (Free) - consolidated */}
-                    <div className="flex items-center gap-1 bg-violet-50 rounded-lg px-2 py-1 flex-1 min-w-[140px]">
-                        <UtensilsCrossed size={14} className="text-violet-500" />
-                        <span className="text-xs text-violet-700">กินแจก</span>
-                        {confirmedFree > 0 && <span className="text-xs text-violet-600">+{confirmedFree}</span>}
-                        <input
-                            type="number"
-                            className="w-12 text-center text-sm font-bold bg-white border border-violet-200 rounded ml-auto"
-                            value={pendingFree[item.id] || ''}
-                            onChange={e => setPendingFree(prev => ({ ...prev, [item.id]: Math.max(0, parseInt(e.target.value) || 0) }))}
-                            placeholder="0"
-                        />
-                        <button
-                            onClick={() => handleFreeConfirm(item, pendingFree[item.id] || 0)}
-                            disabled={(pendingFree[item.id] || 0) <= 0}
-                            className="p-1 bg-violet-500 text-white rounded disabled:opacity-50"
-                        >
-                            <Check size={14} />
-                        </button>
-                    </div>
-
-                    {/* Waste */}
-                    <div className="flex items-center gap-1 bg-red-50 rounded-lg px-2 py-1 flex-1 min-w-[140px]">
-                        <Trash2 size={14} className="text-red-500" />
-                        <span className="text-xs text-red-700">ทิ้ง</span>
-                        {confirmedWaste > 0 && <span className="text-xs text-red-600">+{confirmedWaste}</span>}
-                        <input
-                            type="number"
-                            className="w-12 text-center text-sm font-bold bg-white border border-red-200 rounded ml-auto"
-                            value={pendingWaste[item.id] || ''}
-                            onChange={e => setPendingWaste(prev => ({ ...prev, [item.id]: Math.max(0, parseInt(e.target.value) || 0) }))}
-                            placeholder="0"
-                        />
-                        <button
-                            onClick={() => handleWasteConfirm(item, pendingWaste[item.id] || 0)}
-                            disabled={(pendingWaste[item.id] || 0) <= 0}
-                            className="p-1 bg-red-500 text-white rounded disabled:opacity-50"
-                        >
-                            <Check size={14} />
-                        </button>
-                    </div>
-                </div>
-            </div>
-        );
-    };
-
-    // Render FULL item card (for variants - detailed view) - COMPACT MOBILE VERSION
-    const renderItemCard = (item: InventoryItem, isNested: boolean = false) => {
-        const saved = getSavedRecord(item);
-        const stockYesterday = saved.stockYesterday ?? getYesterdayForItem(item);
-        const confirmedProduction = saved.producedQty || 0;
-        const confirmedTransfer = getMarketRecord(item, selectedMarketId).toShopQty || 0;
-        const confirmedEat = saved.eatQty || 0;
-        const confirmedGiveaway = saved.giveawayQty || 0;
-        const confirmedFree = confirmedEat + confirmedGiveaway; // backward compat
-
-        // Today stock = yesterday + confirmed production
-        const todayStock = stockYesterday + confirmedProduction;
-
-        // Leftover = today stock - confirmed transfer - waste - กินแจก
-        const confirmedWaste = saved.wasteQty || 0;
-        const leftover = calculateLeftover(item);
-
-        // Pending inputs (before confirm)
-        const pendingProd = pendingProduction[item.id] || 0;
-        const pendingTrans = pendingTransfer[item.id] || 0;
-
-        // Check if transfer would exceed available
-        const availableForTransfer = leftover + confirmedTransfer;
-        const isOverflow = pendingTrans > availableForTransfer;
-
-        return (
-            <div
+            <StockItemCard
                 key={item.id}
-                className={`bg-white rounded-xl shadow-sm border overflow-hidden ${isNested ? 'ml-2 border-l-4 border-l-cafe-400' : 'border-cafe-100'}`}
-            >
-                {/* Compact Header - Always Visible */}
-                <div className={isNested ? "px-4 py-3 bg-cafe-50" : "px-4 py-3 bg-gradient-to-r from-cafe-600 to-cafe-700 text-white"}>
-                    <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                            {item.isVariant && <span className="text-cafe-400 text-xs">↳</span>}
-                            <h3 className={`font-bold text-sm truncate ${isNested ? 'text-cafe-800' : 'text-white'}`}>{item.name}</h3>
-                            <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${isNested ? 'text-cafe-400 bg-white/70' : 'text-cafe-100 bg-white/20'}`}>{item.category}</span>
-                        </div>
-                        {/* Quick Stats + Edit Button */}
-                        <div className="flex items-center gap-1.5 shrink-0">
-                            <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${isNested ? 'bg-emerald-100 text-emerald-700' : 'bg-emerald-400/30 text-white'}`}>{todayStock}</span>
-                            <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${isNested ? 'bg-amber-100 text-amber-700' : 'bg-amber-400/30 text-white'}`}>{leftover}</span>
-                            <button
-                                onClick={() => setEditModal({
-                                    isOpen: true,
-                                    item,
-                                    currentProduced: confirmedProduction,
-                                    currentTransfer: confirmedTransfer,
-                                    currentFree: confirmedFree,
-                                    currentWaste: confirmedWaste,
-                                    stockYesterday
-                                })}
-                                className={`p-1 rounded transition-colors ${isNested ? 'text-purple-500 hover:bg-purple-100' : 'text-white/80 hover:bg-white/20 hover:text-white'}`}
-                                title="แก้ไขข้อมูล"
-                            >
-                                <Edit2 size={14} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Compact Input Rows */}
-                <div className="p-2 space-y-2">
-                    {/* Row 1: Yesterday + Production */}
-                    <div className="flex items-center gap-2 text-xs">
-                        <span className="text-gray-400 w-14 shrink-0">เก่า: {stockYesterday}</span>
-                        <div className="flex items-center gap-1 flex-1 bg-blue-50 rounded-lg px-2 py-1.5">
-                            <Flame size={12} className="text-blue-500 shrink-0" />
-                            <span className="text-blue-600 shrink-0">ผลิต</span>
-                            {confirmedProduction > 0 && <span className="text-blue-500 text-[10px]">+{confirmedProduction}</span>}
-                            <input
-                                type="number"
-                                className="w-12 text-center text-sm font-bold bg-white border border-blue-200 rounded ml-auto"
-                                value={pendingProd || ''}
-                                onChange={e => {
-                                    const val = Math.max(0, parseInt(e.target.value) || 0);
-                                    setPendingProduction(prev => ({ ...prev, [item.id]: val }));
-                                }}
-                                placeholder="0"
-                            />
-                            <button
-                                onClick={() => handleProductionConfirm(item, pendingProd)}
-                                disabled={pendingProd <= 0}
-                                className="p-1 bg-blue-500 text-white rounded disabled:opacity-40"
-                            >
-                                <Check size={12} />
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Row 2: Transfer to Shop */}
-                    <div className="flex items-center gap-2 text-xs">
-                        <span className={`w-14 shrink-0 ${leftover < 0 ? 'text-red-500' : 'text-amber-500'}`}>เหลือ: {leftover}</span>
-                        <div className={`flex items-center gap-1 flex-1 rounded-lg px-2 py-1.5 ${isOverflow ? 'bg-red-50' : 'bg-violet-50'}`}>
-                            <Truck size={12} className={isOverflow ? 'text-red-500' : 'text-violet-500'} />
-                            <span className={isOverflow ? 'text-red-600' : 'text-violet-600'}>ส่ง</span>
-                            {confirmedTransfer > 0 && <span className="text-violet-500 text-[10px]">+{confirmedTransfer}</span>}
-                            <input
-                                type="number"
-                                className={`w-12 text-center text-sm font-bold bg-white rounded ml-auto ${isOverflow ? 'border-red-300 text-red-600' : 'border-violet-200 text-violet-700'}`}
-                                value={pendingTrans || ''}
-                                onChange={e => {
-                                    const val = Math.max(0, parseInt(e.target.value) || 0);
-                                    setPendingTransfer(prev => ({ ...prev, [item.id]: val }));
-                                }}
-                                placeholder="0"
-                            />
-                            <button
-                                onClick={() => handleTransferConfirm(item, pendingTrans)}
-                                disabled={pendingTrans <= 0 || isOverflow}
-                                className={`p-1 text-white rounded disabled:opacity-40 ${isOverflow ? 'bg-red-400' : 'bg-violet-500'}`}
-                            >
-                                <Check size={12} />
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Row 3: กินแจก (Free) - consolidated */}
-                    <div className="flex items-center gap-2 text-xs">
-                        <span className="text-gray-400 w-14 shrink-0">กินแจก: {confirmedFree}</span>
-                        <div className="flex items-center gap-1 flex-1 bg-violet-50 rounded-lg px-2 py-1.5">
-                            <UtensilsCrossed size={12} className="text-violet-500 shrink-0" />
-                            <span className="text-violet-600 text-xs shrink-0">กินแจก</span>
-                            {confirmedFree > 0 && <span className="text-violet-500 text-[10px]">+{confirmedFree}</span>}
-                            <input
-                                type="number"
-                                className="w-10 text-center text-xs font-bold bg-white border border-violet-200 rounded ml-auto"
-                                value={pendingFree[item.id] || ''}
-                                onChange={e => {
-                                    const val = Math.max(0, parseInt(e.target.value) || 0);
-                                    setPendingFree(prev => ({ ...prev, [item.id]: val }));
-                                }}
-                                placeholder="0"
-                            />
-                            <button
-                                onClick={() => handleFreeConfirm(item, pendingFree[item.id] || 0)}
-                                disabled={(pendingFree[item.id] || 0) <= 0}
-                                className="p-0.5 bg-violet-500 text-white rounded disabled:opacity-40"
-                            >
-                                <Check size={10} />
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Row 4: Waste/Discard */}
-                    <div className="flex items-center gap-2 text-xs">
-                        <span className="text-gray-400 w-14 shrink-0">ทิ้ง: {saved.wasteQty || 0}</span>
-                        <div className="flex items-center gap-1 flex-1 bg-red-50 rounded-lg px-2 py-1.5">
-                            <Trash2 size={12} className="text-red-500 shrink-0" />
-                            <span className="text-red-600 shrink-0">ทิ้ง</span>
-                            <input
-                                type="number"
-                                className="w-12 text-center text-sm font-bold bg-white border border-red-200 rounded ml-auto"
-                                value={pendingWaste[item.id] || ''}
-                                onChange={e => {
-                                    const val = Math.max(0, parseInt(e.target.value) || 0);
-                                    setPendingWaste(prev => ({ ...prev, [item.id]: val }));
-                                }}
-                                placeholder="0"
-                            />
-                            <button
-                                onClick={() => handleWasteConfirm(item, pendingWaste[item.id] || 0)}
-                                disabled={(pendingWaste[item.id] || 0) <= 0}
-                                className="p-1 bg-red-500 text-white rounded disabled:opacity-40"
-                            >
-                                <Check size={12} />
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
+                item={item}
+                isNested={isNested}
+                stockYesterday={snap.stockYesterday}
+                confirmedProduction={snap.confirmedProduction}
+                confirmedTransfer={snap.confirmedTransfer}
+                confirmedFree={snap.confirmedFree}
+                confirmedWaste={snap.confirmedWaste}
+                todayStock={snap.todayStock}
+                leftover={snap.leftover}
+                pendingProd={pendingProduction[item.id] || 0}
+                pendingTrans={pendingTransfer[item.id] || 0}
+                pendingFree={pendingFree[item.id] || 0}
+                pendingWaste={pendingWaste[item.id] || 0}
+                onPendingProdChange={(val) =>
+                    setPendingProduction((prev) => ({ ...prev, [item.id]: val }))
+                }
+                onConfirmProd={(val) => handleProductionConfirm(item, val)}
+                onPendingTransChange={(val) =>
+                    setPendingTransfer((prev) => ({ ...prev, [item.id]: val }))
+                }
+                onConfirmTrans={(val) => handleTransferConfirm(item, val)}
+                onSendAllSingle={
+                    !isNested && product
+                        ? () => openSendAllModal(product.id, product.name, [item])
+                        : undefined
+                }
+                onPendingFreeChange={(val) =>
+                    setPendingFree((prev) => ({ ...prev, [item.id]: val }))
+                }
+                onConfirmFree={(val) => handleFreeConfirm(item, val)}
+                onPendingWasteChange={(val) =>
+                    setPendingWaste((prev) => ({ ...prev, [item.id]: val }))
+                }
+                onConfirmWaste={(val) => handleWasteConfirm(item, val)}
+                onEditClick={() =>
+                    setEditModal({
+                        isOpen: true,
+                        item,
+                        currentProduced: snap.confirmedProduction,
+                        currentTransfer: snap.confirmedTransfer,
+                        currentFree: snap.confirmedFree,
+                        currentWaste: snap.confirmedWaste,
+                        stockYesterday: snap.stockYesterday
+                    })
+                }
+            />
         );
     };
 
     return (
-        <div className="max-w-6xl mx-auto pb-20 space-y-6">
-            {/* Premium Header */}
-            <header className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-cafe-800 via-cafe-700 to-cafe-900 p-8 text-white shadow-xl">
-                <div className="absolute top-0 right-0 w-64 h-64 bg-white/5 rounded-full -translate-y-1/2 translate-x-1/2" />
-                <div className="absolute bottom-0 left-0 w-32 h-32 bg-white/5 rounded-full translate-y-1/2 -translate-x-1/2" />
-
-                <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-6">
-                    <div className="flex items-center gap-4">
-                        <div className="w-14 h-14 bg-white/10 backdrop-blur rounded-xl flex items-center justify-center flex-shrink-0">
-                            <Package size={28} />
+        <div className="w-full pb-20 space-y-5">
+            {/* Warm Bakery Header & Control Bar */}
+            <header className="bg-white rounded-3xl border border-[#E7DDD1] p-5 md:p-6 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5">
+                        <div className="w-12 h-12 rounded-2xl bg-[#F6EFE6] border border-[#E7DDD1] flex items-center justify-center text-[#B45309] shrink-0">
+                            <Package size={24} />
                         </div>
                         <div>
-                            <h1 className="text-2xl font-bold flex items-center gap-2">
+                            <h1 className="text-xl md:text-2xl font-bold text-[#2C1E16]">
                                 สต็อกเมนูรายวัน
-                                <Sparkles className="text-yellow-300" size={20} />
                             </h1>
-                            <p className="text-cafe-200">Daily Stock Management • {inventoryItems.length} รายการ</p>
+                            <p className="text-xs md:text-sm text-stone-500 mt-0.5 tabular-nums">
+                                จัดการยอดผลิตและส่งไปหน้าร้าน • {inventoryItems.length} รายการที่เปิดขาย
+                            </p>
                         </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                         {/* Market Selector */}
-                        <div className="flex items-center gap-2 bg-white/10 backdrop-blur rounded-xl p-3 pl-4">
-                            <Store size={20} className="text-cafe-200 flex-shrink-0" />
+                        <div className="flex items-center gap-2 bg-[#FFFBF5] border border-[#E7DDD1] rounded-xl px-3.5 min-h-[44px]">
+                            <Store size={17} className="text-[#B45309] shrink-0" />
                             <select
                                 value={selectedMarketId}
-                                onChange={e => setSelectedMarketId(e.target.value)}
-                                className="bg-transparent border-none text-white font-medium focus:ring-0 cursor-pointer w-full text-sm sm:text-base py-0"
+                                onChange={(e) => setSelectedMarketId(e.target.value)}
+                                aria-label="เลือกตลาดหรือสาขา"
+                                className="bg-transparent border-none text-[#2C1E16] font-semibold text-sm outline-none cursor-pointer w-full py-2"
                             >
-                                <option value="" className="text-gray-900">-- เลือกตลาด/สาขา --</option>
-                                {markets.map(m => (
-                                    <option key={m.id} value={m.id} className="text-gray-900">{m.name}</option>
+                                <option value="">-- เลือกตลาด/สาขา --</option>
+                                {markets.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                        {m.name}
+                                    </option>
                                 ))}
                             </select>
                         </div>
 
                         {/* Date Selector */}
-                        <div className="flex items-center gap-3 bg-white/10 backdrop-blur rounded-xl p-3">
-                            <Calendar size={20} className="text-cafe-200 flex-shrink-0" />
+                        <div className="flex items-center gap-2 bg-[#FFFBF5] border border-[#E7DDD1] rounded-xl px-3.5 min-h-[44px]">
+                            <Calendar size={17} className="text-[#B45309] shrink-0" />
                             <input
                                 type="date"
                                 value={businessDate}
-                                onChange={e => setBusinessDate(e.target.value)}
-                                className="bg-transparent border-none text-white font-medium focus:ring-0 cursor-pointer w-full text-sm sm:text-base py-0"
+                                onChange={(e) => setBusinessDate(e.target.value)}
+                                aria-label="เลือกวันที่"
+                                className="bg-transparent border-none text-[#2C1E16] font-semibold text-sm outline-none cursor-pointer w-full py-2"
                             />
                         </div>
                     </div>
                 </div>
+
+                {/* Day Summary Strip + Menu Quick Filter */}
+                {selectedMarketId && inventoryItems.length > 0 && (
+                    <div className="pt-4 border-t border-[#E7DDD1] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        {/* Menu Quick Filter Pills */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setSelectedMenuFilter('all')}
+                                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                                    selectedMenuFilter === 'all'
+                                        ? 'bg-[#B45309] text-white border-[#B45309]'
+                                        : 'bg-[#FFFBF5] border-[#E7DDD1] text-stone-600 hover:bg-[#F6EFE6]'
+                                }`}
+                            >
+                                ทั้งหมด ({allGroups.length})
+                            </button>
+                            {allGroups.map((g) => (
+                                <button
+                                    key={g.product.id}
+                                    type="button"
+                                    onClick={() => setSelectedMenuFilter(g.product.id)}
+                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors inline-flex items-center gap-1 ${
+                                        selectedMenuFilter === g.product.id
+                                            ? 'bg-[#B45309] text-white border-[#B45309]'
+                                            : 'bg-[#FFFBF5] border-[#E7DDD1] text-stone-700 hover:bg-[#F6EFE6]'
+                                    }`}
+                                >
+                                    <span aria-hidden="true">{getCategoryIcon(g.product.category)}</span>
+                                    <span>{g.product.name}</span>
+                                </button>
+                            ))}
+
+                            {variantGroups.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleToggleAllVariantGroups}
+                                    className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[#F6EFE6] border border-[#E7DDD1] text-[#2C1E16] hover:bg-amber-100/70 transition-colors ml-auto sm:ml-2"
+                                >
+                                    {areAnyVariantGroupsExpanded ? 'ย่อกลุ่มทั้งหมด' : 'กางกลุ่มทั้งหมด'}
+                                </button>
+                            )}
+                        </div>
+
+                        {/* Day KPI Totals */}
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold tabular-nums shrink-0">
+                            <span className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[#047857]">
+                                สต็อกวันนี้ {pageSummary.totalStock} ชิ้น
+                            </span>
+                            <span className="px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-[#B45309]">
+                                ส่งร้านแล้ว {pageSummary.totalTransfer} ชิ้น
+                            </span>
+                            <span className="px-2.5 py-1 rounded-xl bg-[#F6EFE6] border border-[#E7DDD1] text-[#2C1E16]">
+                                เหลือบ้าน {pageSummary.totalLeftover} ชิ้น
+                            </span>
+                        </div>
+                    </div>
+                )}
             </header>
 
             {/* Draft Restored Notification */}
             {draftRestored && (
-                <div className="flex items-center justify-between bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-4 shadow-sm animate-pulse">
+                <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-2xl p-4">
                     <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-amber-100 rounded-full flex items-center justify-center">
-                            <RefreshCw size={20} className="text-amber-600" />
+                        <div className="w-9 h-9 bg-white border border-amber-200 rounded-xl flex items-center justify-center text-[#B45309]">
+                            <RefreshCw size={18} />
                         </div>
                         <div>
-                            <p className="font-semibold text-amber-800">กู้คืนข้อมูลที่ยังไม่ได้บันทึก</p>
-                            <p className="text-sm text-amber-600">ข้อมูลที่กรอกค้างไว้ถูกกู้คืนแล้ว</p>
+                            <p className="font-bold text-sm text-[#2C1E16]">กู้คืนตัวเลขที่กรอกค้างไว้แล้ว</p>
+                            <p className="text-xs text-stone-600">สามารถตรวจสอบหรือกดยืนยันรายการต่อได้ทันที</p>
                         </div>
                     </div>
                     <button
+                        type="button"
                         onClick={handleClearDraft}
-                        className="flex items-center gap-2 px-4 py-2 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-lg transition-colors text-sm font-medium"
+                        className="flex items-center gap-1.5 px-3.5 py-2 bg-white border border-amber-200 hover:bg-rose-50 text-[#BE123C] rounded-xl transition-colors text-xs font-bold"
                     >
-                        <Trash2 size={16} />
+                        <Trash2 size={14} />
                         ล้างข้อมูลค้าง
                     </button>
                 </div>
             )}
 
-            {/* Product Groups */}
-            <div className="space-y-4">
-                {Array.from(groupedItems.values()).map(({ product, items }) => {
-                    const hasVariants = items.some(i => i.isVariant);
-                    const isExpanded = expandedGroups.has(product.id);
-
-                    if (!hasVariants) {
-                        // Simple product without variants - use COMPACT card
-                        return renderCompactCard(items[0]);
-                    }
-
-                    // Product with variants - render as collapsible group
-                    return (
-                        <div key={product.id} className="space-y-2">
-                            {/* Group Header */}
-                            <button
-                                onClick={() => toggleGroup(product.id)}
-                                className="w-full flex items-center justify-between px-4 py-3 bg-gradient-to-r from-cafe-600 to-cafe-700 text-white rounded-xl hover:from-cafe-700 hover:to-cafe-800 transition-colors shadow-md"
-                            >
-                                <div className="flex items-center gap-3">
-                                    <Layers size={20} />
-                                    <span className="font-bold text-lg">{product.name}</span>
-                                    <span className="bg-white/20 px-2 py-0.5 rounded-full text-sm">{items.length} ไส้</span>
-                                </div>
-                                {isExpanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
-                            </button>
-
-                            {/* 🚀 BULK FILL ALL VARIANTS - Quick Actions */}
-                            <div className="bg-gradient-to-r from-purple-50 to-indigo-50 rounded-xl p-3 border border-purple-200">
-                                <div className="text-xs font-bold text-purple-700 mb-2 flex items-center gap-1">
-                                    <Sparkles size={14} />
-                                    กรอกทุกไส้พร้อมกัน (Quick Fill)
-                                </div>
-                                <div className="flex flex-wrap gap-2">
-                                    {/* 🎯 Target Production - NEW! */}
-                                    <div className="flex items-center gap-1 bg-gradient-to-r from-emerald-100 to-green-100 rounded-lg px-2 py-1.5 border border-emerald-200">
-                                        <Target size={14} className="text-emerald-600" />
-                                        <span className="text-xs text-emerald-700 font-medium">เป้า</span>
-                                        <input
-                                            type="number"
-                                            className="w-12 text-center text-sm font-bold bg-white border border-emerald-300 rounded px-1"
-                                            placeholder="15"
-                                            value={bulkTarget[product.id] || ''}
-                                            onClick={e => e.stopPropagation()}
-                                            onChange={e => {
-                                                const targetVal = Math.max(0, parseInt(e.target.value) || 0);
-                                                setBulkTarget(prev => ({ ...prev, [product.id]: targetVal }));
-                                            }}
-                                        />
-                                        <button
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                // Pass target value from input to modal
-                                                const targetVal = bulkTarget[product.id] || 15;
-                                                openTargetModal(product.id, product.name, items, targetVal);
-                                            }}
-                                            className="px-2 py-1 bg-gradient-to-r from-emerald-500 to-green-600 text-white text-xs rounded font-medium hover:shadow-md transition-all"
-                                        >
-                                            ตั้งเป้า
-                                        </button>
-                                    </div>
-
-                                    {/* Bulk Production */}
-                                    <div className="flex items-center gap-1 bg-blue-100 rounded-lg px-2 py-1">
-                                        <Flame size={14} className="text-blue-600" />
-                                        <input
-                                            type="number"
-                                            className="w-12 text-center text-sm font-bold bg-white border border-blue-200 rounded px-1"
-                                            placeholder="0"
-                                            value={bulkProduction[product.id] || ''}
-                                            onClick={e => e.stopPropagation()}
-                                            onChange={e => {
-                                                const val = Math.max(0, parseInt(e.target.value) || 0);
-                                                setBulkProduction(prev => ({ ...prev, [product.id]: val }));
-                                            }}
-                                        />
-                                        <button
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleBulkProductionConfirm(product.id, bulkProduction[product.id] || 0, bulkTarget[product.id] || 0);
-                                            }}
-                                            disabled={!((bulkProduction[product.id] || 0) > 0 || ((bulkTarget[product.id] || 0) > 0 && !(bulkProduction[product.id] > 0)))}
-                                            className="px-2 py-1 bg-blue-500 text-white text-xs rounded font-medium disabled:opacity-50"
-                                        >
-                                            ผลิตทั้งหมด
-                                        </button>
-                                    </div>
-
-                                    {/* 🚚 Smart Send All - NEW! */}
-                                    <button
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            openSendAllModal(product.id, product.name, items);
-                                        }}
-                                        className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-violet-500 to-purple-600 text-white text-xs rounded-lg font-medium hover:shadow-md transition-all"
-                                    >
-                                        <Truck size={14} />
-                                        ส่งทั้งหมด
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Variant Cards */}
-                            {isExpanded && (
-                                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 animate-in slide-in-from-top-2 duration-200">
-                                    {items.map(item => renderItemCard(item, true))}
-                                </div>
-                            )}
-                        </div>
-                    );
-                })}
-            </div>
-
+            {/* Empty States */}
             {!selectedMarketId ? (
-                <div className="bg-white rounded-2xl p-12 text-center border border-dashed border-amber-200 shadow-sm flex flex-col items-center justify-center gap-4">
-                    <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center text-amber-500 animate-pulse">
-                        <Store size={32} />
+                <div className="bg-white rounded-3xl p-12 text-center border border-[#E7DDD1] flex flex-col items-center justify-center gap-3">
+                    <div className="w-14 h-14 bg-[#F6EFE6] border border-[#E7DDD1] rounded-2xl flex items-center justify-center text-[#B45309]">
+                        <Store size={28} />
                     </div>
                     <div>
-                        <h3 className="text-lg font-bold text-stone-700">กรุณาเลือกตลาด/สาขา</h3>
-                        <p className="text-stone-400 text-sm mt-1">กรุณาเลือกตลาดหรือสาขาที่ต้องการจัดการสต็อกประจำวันจากเมนูด้านบนก่อนนะครับ</p>
+                        <h3 className="text-lg font-bold text-[#2C1E16]">กรุณาเลือกตลาด/สาขา</h3>
+                        <p className="text-stone-500 text-sm mt-1">
+                            เลือกตลาดหรือสาขาจากด้านบนเพื่อเริ่มกรอกยอดผลิตและส่งสินค้าไปหน้าร้าน
+                        </p>
                     </div>
                 </div>
             ) : inventoryItems.length === 0 ? (
-                <div className="bg-white rounded-2xl p-12 text-center border border-dashed border-cafe-200">
-                    <Package className="mx-auto text-cafe-300 mb-4" size={48} />
-                    <p className="text-cafe-400">ไม่มีรายการสินค้าที่วางขายในตลาดนี้</p>
+                <div className="bg-white rounded-3xl p-12 text-center border border-[#E7DDD1]">
+                    <Package className="mx-auto text-stone-300 mb-3" size={44} />
+                    <p className="text-stone-500 font-semibold">ไม่มีรายการสินค้าที่วางขายในตลาดนี้</p>
                 </div>
-            ) : null}
+            ) : (
+                <div className="space-y-6">
+                    {/* Tier 1: Single Products Grid */}
+                    {singleGroups.length > 0 && (
+                        <section className="space-y-3">
+                            <div className="flex items-center justify-between">
+                                <h2 className="text-sm font-bold text-[#2C1E16] flex items-center gap-2">
+                                    <span className="w-2 h-2 rounded-full bg-[#B45309]" />
+                                    เมนูเดี่ยว ({singleGroups.length} เมนู)
+                                </h2>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                                {singleGroups.map(({ product, items }) =>
+                                    renderStockCardNode(items[0], false, product)
+                                )}
+                            </div>
+                        </section>
+                    )}
 
+                    {/* Tier 2: Multi-Variant Product Sections */}
+                    {variantGroups.map(({ product, items }) => {
+                        const isExpanded = !collapsedGroups.has(product.id);
+                        const groupTotals = computeStockGroupTotals(items.map(getItemSnapshot));
+
+                        return (
+                            <section
+                                key={product.id}
+                                className="bg-white rounded-3xl border border-[#E7DDD1] overflow-hidden shadow-xs"
+                            >
+                                {/* Section Header */}
+                                <button
+                                    type="button"
+                                    onClick={() => toggleGroup(product.id)}
+                                    aria-expanded={isExpanded}
+                                    className="w-full px-5 py-4 bg-[#F6EFE6] border-b border-[#E7DDD1] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left hover:bg-amber-100/50 transition-colors"
+                                >
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <span className="w-10 h-10 rounded-xl bg-white border border-[#E7DDD1] flex items-center justify-center text-xl shrink-0">
+                                            {getCategoryIcon(product.category)}
+                                        </span>
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <h2 className="font-bold text-base md:text-lg text-[#2C1E16]">
+                                                    {product.name}
+                                                </h2>
+                                                <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#E7DDD1] text-xs font-bold text-[#B45309] tabular-nums">
+                                                    {items.length} หน้า/รสชาติ
+                                                </span>
+                                            </div>
+                                            <p className="text-xs text-stone-500 mt-0.5 tabular-nums">
+                                                เก่า {groupTotals.totalYesterday} • รวม {groupTotals.totalStock} • ส่งแล้ว {groupTotals.totalTransfer} • เหลือบ้าน {groupTotals.totalLeftover}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 self-end sm:self-center">
+                                        <span className="w-9 h-9 rounded-full bg-white border border-[#E7DDD1] flex items-center justify-center text-[#2C1E16]">
+                                            {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                                        </span>
+                                    </div>
+                                </button>
+
+                                {isExpanded && (
+                                    <div className="p-4 md:p-5 space-y-4 bg-[#FFFBF5]/60">
+                                        {/* Compact Warm Bakery Quick Fill Bar */}
+                                        <div className="bg-white rounded-2xl p-3.5 border border-[#E7DDD1] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                                            <div className="flex items-center gap-2 text-xs font-bold text-[#2C1E16]">
+                                                <Sparkles size={15} className="text-[#B45309]" />
+                                                <span>กรอกทุกหน้าพร้อมกัน (Quick Fill)</span>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-2.5">
+                                                {/* Target Fill */}
+                                                <div className="flex items-center gap-1.5 bg-emerald-50/70 rounded-xl px-2.5 py-1.5 border border-emerald-200">
+                                                    <Target size={14} className="text-[#047857]" />
+                                                    <span className="text-xs font-semibold text-[#047857]">เป้า</span>
+                                                    <NumberInput
+                                                        value={bulkTarget[product.id] || 0}
+                                                        min={0}
+                                                        placeholder="15"
+                                                        onChange={(val) =>
+                                                            setBulkTarget((prev) => ({
+                                                                ...prev,
+                                                                [product.id]: Math.max(0, val)
+                                                            }))
+                                                        }
+                                                        className="w-12 text-center text-sm font-bold bg-white border border-emerald-200 rounded-lg py-1 tabular-nums outline-none"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            openTargetModal(
+                                                                product.id,
+                                                                product.name,
+                                                                items,
+                                                                bulkTarget[product.id] || 15
+                                                            )
+                                                        }
+                                                        className="px-2.5 py-1.5 bg-[#047857] hover:bg-emerald-800 text-white text-xs rounded-lg font-bold transition-colors"
+                                                    >
+                                                        ตั้งเป้า
+                                                    </button>
+                                                </div>
+
+                                                {/* Bulk Produce */}
+                                                <div className="flex items-center gap-1.5 bg-sky-50/70 rounded-xl px-2.5 py-1.5 border border-sky-200">
+                                                    <Flame size={14} className="text-sky-600" />
+                                                    <NumberInput
+                                                        value={bulkProduction[product.id] || 0}
+                                                        min={0}
+                                                        placeholder="0"
+                                                        onChange={(val) =>
+                                                            setBulkProduction((prev) => ({
+                                                                ...prev,
+                                                                [product.id]: Math.max(0, val)
+                                                            }))
+                                                        }
+                                                        className="w-12 text-center text-sm font-bold bg-white border border-sky-200 rounded-lg py-1 tabular-nums outline-none"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            handleBulkProductionConfirm(
+                                                                product.id,
+                                                                bulkProduction[product.id] || 0,
+                                                                bulkTarget[product.id] || 0
+                                                            )
+                                                        }
+                                                        disabled={
+                                                            !(
+                                                                (bulkProduction[product.id] || 0) > 0 ||
+                                                                ((bulkTarget[product.id] || 0) > 0 &&
+                                                                    !(bulkProduction[product.id] > 0))
+                                                            )
+                                                        }
+                                                        className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs rounded-lg font-bold disabled:opacity-40 transition-colors"
+                                                    >
+                                                        ผลิตทั้งหมด
+                                                    </button>
+                                                </div>
+
+                                                {/* Smart Send All */}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openSendAllModal(product.id, product.name, items)}
+                                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#B45309] hover:bg-amber-800 text-white text-xs rounded-xl font-bold transition-colors min-h-[38px]"
+                                                >
+                                                    <Truck size={14} />
+                                                    ส่งทั้งหมด
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {/* Responsive Variant Cards Grid */}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                                            {items.map((item) => renderStockCardNode(item, true, product))}
+                                        </div>
+                                    </div>
+                                )}
+                            </section>
+                        );
+                    })}
+                </div>
+            )}
 
             {/* Confirmation Modal */}
             {confirmModal && (
@@ -1739,29 +1584,30 @@ export const MenuStockPlanner: React.FC = () => {
                     onClose={() => setConfirmModal(null)}
                     onConfirm={applyConfirmedAction}
                     type={confirmModal.type}
-                    title={confirmModal.type === 'production' ? '🔥 ยืนยันการผลิต' : '🚚 ยืนยันการส่งไปร้าน'}
+                    title={
+                        confirmModal.type === 'production'
+                            ? 'ยืนยันการผลิตเพิ่ม'
+                            : 'ยืนยันการส่งไปหน้าร้าน'
+                    }
                     message={
                         <div className="space-y-3">
-                            <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-                                <span className="text-gray-600">สินค้า</span>
-                                <span className="font-bold text-cafe-800">{confirmModal.itemName}</span>
+                            <div className="flex justify-between items-center p-3 bg-white border border-[#E7DDD1] rounded-xl">
+                                <span className="text-stone-500">สินค้า</span>
+                                <span className="font-bold text-[#2C1E16]">{confirmModal.itemName}</span>
                             </div>
-                            <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-                                <span className="text-gray-600">
+                            <div className="flex justify-between items-center p-3 bg-white border border-[#E7DDD1] rounded-xl tabular-nums">
+                                <span className="text-stone-500">
                                     {confirmModal.type === 'production' ? 'จำนวนผลิต' : 'จำนวนส่ง'}
                                 </span>
-                                <span className="font-bold text-2xl text-cafe-800">{confirmModal.value} ชิ้น</span>
+                                <span className="font-extrabold text-xl text-[#2C1E16]">
+                                    {confirmModal.value} ชิ้น
+                                </span>
                             </div>
-                            {confirmModal.type === 'production' && (
-                                <div className="p-3 bg-blue-50 rounded-lg text-sm text-blue-700">
-                                    💡 ตัวเลขจะถูกเพิ่มเข้า "สต็อกวันนี้" และช่องกรอกจะรีเซ็ตเป็น 0
-                                </div>
-                            )}
-                            {confirmModal.type === 'transfer' && (
-                                <div className="p-3 bg-amber-50 rounded-lg text-sm text-amber-700">
-                                    💡 จำนวนนี้จะถูกหักจากสต็อกและส่งไปหน้าบันทึกขาย
-                                </div>
-                            )}
+                            <div className="p-3 bg-[#F6EFE6] border border-[#E7DDD1] rounded-xl text-xs text-stone-700">
+                                {confirmModal.type === 'production'
+                                    ? 'ตัวเลขจะถูกบวกเพิ่มเข้า "สต็อกวันนี้" ทันที'
+                                    : 'จำนวนนี้จะถูกส่งไปยังหน้าบันทึกยอดขายของตลาดที่เลือก'}
+                            </div>
                         </div>
                     }
                     confirmText={confirmModal.type === 'production' ? 'ยืนยันผลิต' : 'ยืนยันส่ง'}
@@ -1774,7 +1620,11 @@ export const MenuStockPlanner: React.FC = () => {
                     isOpen={editModal.isOpen}
                     onClose={() => setEditModal(null)}
                     onSave={handleEditSave}
-                    itemName={editModal.item.parentName ? `${editModal.item.parentName} - ${editModal.item.name}` : editModal.item.name}
+                    itemName={
+                        editModal.item.parentName
+                            ? `${editModal.item.parentName} - ${editModal.item.name}`
+                            : editModal.item.name
+                    }
                     currentProduced={editModal.currentProduced}
                     currentTransfer={editModal.currentTransfer}
                     currentFree={editModal.currentFree}
@@ -1783,84 +1633,109 @@ export const MenuStockPlanner: React.FC = () => {
                 />
             )}
 
-            {/* 🎯 Target Production Modal */}
+            {/* Target Production Modal */}
             {targetModal && (
                 <BulkActionModal
                     isOpen={targetModal.isOpen}
                     onClose={() => setTargetModal(null)}
                     onConfirm={confirmTargetProduction}
-                    title={`🎯 ตั้งเป้าผลิต - ${targetModal.productName}`}
+                    title={`ตั้งเป้าผลิต - ${targetModal.productName}`}
                     icon={<Target size={20} />}
-                    gradient="from-emerald-500 to-green-600"
-                    confirmText="✓ ยืนยันผลิตตามเป้า"
+                    accentClass="bg-[#047857]"
+                    confirmText="ยืนยันผลิตตามเป้า"
                 >
                     <div className="space-y-3">
-                        {/* Target Input */}
                         <div className="flex items-center gap-3 p-3 bg-emerald-50 rounded-xl border border-emerald-200">
-                            <span className="text-emerald-700 font-medium">ตั้งเป้า:</span>
-                            <input
-                                type="number"
-                                className="w-20 text-center text-xl font-bold bg-white border-2 border-emerald-300 rounded-lg px-2 py-1"
+                            <span className="text-[#047857] font-bold text-sm">ตั้งเป้า:</span>
+                            <NumberInput
                                 value={targetModal.targetValue}
-                                onChange={e => calculateTargetProduction(Math.max(0, parseInt(e.target.value) || 0))}
+                                min={0}
+                                onChange={(val) => calculateTargetProduction(Math.max(0, val))}
+                                className="w-20 text-center text-lg font-bold bg-white border border-emerald-300 rounded-xl px-2 py-1 tabular-nums"
                             />
-                            <span className="text-emerald-600">ชิ้น/ไส้</span>
+                            <span className="text-[#047857] text-sm font-semibold">ชิ้น/หน้า</span>
                         </div>
 
-                        {/* Preview List */}
-                        <div className="text-sm font-bold text-gray-700 mt-2">Preview:</div>
-                        <div className="max-h-60 overflow-y-auto space-y-1.5">
-                            {targetModal.items.map(({ item, stockYesterday, confirmedProduction, neededProduction }) => (
-                                <div key={item.id} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg text-sm">
-                                    <span className="font-medium text-gray-700">{item.name}</span>
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-gray-500">เก่า {stockYesterday + confirmedProduction}</span>
-                                        <span className="text-emerald-600">→</span>
-                                        <span className={`font-bold ${neededProduction > 0 ? 'text-blue-600' : 'text-gray-400'}`}>
-                                            ผลิต {neededProduction}
-                                        </span>
+                        <div className="text-xs font-bold text-[#2C1E16]">รายการที่จะเติมให้ถึงเป้า:</div>
+                        <div className="max-h-60 overflow-y-auto space-y-1.5 tabular-nums">
+                            {targetModal.items.map(
+                                ({ item, stockYesterday, confirmedProduction, neededProduction }) => (
+                                    <div
+                                        key={item.id}
+                                        className="flex items-center justify-between p-2.5 bg-white border border-[#E7DDD1] rounded-xl text-xs"
+                                    >
+                                        <span className="font-bold text-[#2C1E16]">{item.name}</span>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-stone-500">
+                                                มีอยู่ {stockYesterday + confirmedProduction}
+                                            </span>
+                                            <span className="text-[#047857]">→</span>
+                                            <span
+                                                className={`font-bold ${
+                                                    neededProduction > 0 ? 'text-sky-700' : 'text-stone-400'
+                                                }`}
+                                            >
+                                                ผลิตเพิ่ม {neededProduction}
+                                            </span>
+                                        </div>
                                     </div>
-                                </div>
-                            ))}
-                        </div>
-
-                        {/* Summary */}
-                        <div className="p-3 bg-blue-50 rounded-xl text-blue-700 text-sm">
-                            💡 ระบบจะกรอกจำนวนผลิตลงช่องให้อัตโนมัติ สำหรับไส้ที่ขาด
+                                )
+                            )}
                         </div>
                     </div>
                 </BulkActionModal>
             )}
 
-            {/* 🚚 Bulk Action Modal (Send All) */}
+            {/* Bulk Action Modal (Send All) */}
             {bulkActionModal && (
                 <BulkActionModal
                     isOpen={bulkActionModal.isOpen}
                     onClose={() => setBulkActionModal(null)}
                     onConfirm={confirmBulkAction}
-                    title={bulkActionModal.type === 'sendAll' ? `🚚 ส่งทั้งหมด - ${bulkActionModal.productName}` : `🔥 ผลิตทั้งหมด - ${bulkActionModal.productName}`}
-                    icon={bulkActionModal.type === 'sendAll' ? <Truck size={20} /> : <Flame size={20} />}
-                    gradient={bulkActionModal.type === 'sendAll' ? 'from-violet-500 to-purple-600' : 'from-blue-500 to-indigo-600'}
-                    confirmText={bulkActionModal.type === 'sendAll' ? '✓ ยืนยันส่งทั้งหมด' : '✓ ยืนยันผลิตทั้งหมด'}
+                    title={
+                        bulkActionModal.type === 'sendAll'
+                            ? `ส่งทั้งหมด - ${bulkActionModal.productName}`
+                            : `ผลิตทั้งหมด - ${bulkActionModal.productName}`
+                    }
+                    icon={
+                        bulkActionModal.type === 'sendAll' ? (
+                            <Truck size={20} />
+                        ) : (
+                            <Flame size={20} />
+                        )
+                    }
+                    accentClass={bulkActionModal.type === 'sendAll' ? 'bg-[#B45309]' : 'bg-sky-600'}
+                    confirmText={
+                        bulkActionModal.type === 'sendAll' ? 'ยืนยันส่งทั้งหมด' : 'ยืนยันผลิตทั้งหมด'
+                    }
                 >
                     <div className="space-y-3">
-                        {/* Preview List */}
-                        <div className="max-h-60 overflow-y-auto space-y-1.5">
-                            {bulkActionModal.items.map(({ item, value, label }) => (
-                                <div key={item.id} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg text-sm">
-                                    <span className="font-medium text-gray-700">{item.name}</span>
-                                    <span className={`font-bold ${bulkActionModal.type === 'sendAll' ? 'text-violet-600' : 'text-blue-600'}`}>
-                                        {bulkActionModal.type === 'sendAll' ? `ส่ง ${value}` : `ผลิต ${value}`}
+                        <div className="max-h-60 overflow-y-auto space-y-1.5 tabular-nums">
+                            {bulkActionModal.items.map(({ item, value }) => (
+                                <div
+                                    key={item.id}
+                                    className="flex items-center justify-between p-2.5 bg-white border border-[#E7DDD1] rounded-xl text-xs"
+                                >
+                                    <span className="font-bold text-[#2C1E16]">{item.name}</span>
+                                    <span
+                                        className={`font-bold ${
+                                            bulkActionModal.type === 'sendAll'
+                                                ? 'text-[#B45309]'
+                                                : 'text-sky-700'
+                                        }`}
+                                    >
+                                        {bulkActionModal.type === 'sendAll'
+                                            ? `ส่ง ${value} ชิ้น`
+                                            : `ผลิต ${value} ชิ้น`}
                                     </span>
                                 </div>
                             ))}
                         </div>
 
-                        {/* Summary */}
-                        <div className={`p-3 rounded-xl text-sm ${bulkActionModal.type === 'sendAll' ? 'bg-violet-50 text-violet-700' : 'bg-blue-50 text-blue-700'}`}>
-                            💡 {bulkActionModal.type === 'sendAll'
-                                ? 'ส่งสต็อกที่มีทั้งหมดไปหน้าร้าน'
-                                : 'กรอกจำนวนผลิตให้ทุกไส้'}
+                        <div className="p-3 rounded-xl text-xs bg-[#F6EFE6] border border-[#E7DDD1] text-stone-700">
+                            {bulkActionModal.type === 'sendAll'
+                                ? 'ระบบจะส่งสต็อกคงเหลือทั้งหมดของกลุ่มนี้ไปหน้าร้านทันที'
+                                : 'กรอกจำนวนผลิตให้ทุกหน้าในกลุ่มนี้'}
                         </div>
                     </div>
                 </BulkActionModal>
