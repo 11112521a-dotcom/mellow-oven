@@ -11,6 +11,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Financials = lazy(() => import('./pages/Financials'));
 const Sales = lazy(() => import('./pages/Sales'));
 const Production = lazy(() => import('./pages/Production'));
+const CostCalculatorPage = lazy(() => import('./pages/CostCalculatorPage'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const SalesReport = lazy(() => import('./pages/SalesReport'));
 const MenuStock = lazy(() => import('./pages/MenuStock'));
@@ -155,6 +156,7 @@ const App: React.FC = () => {
             case 'consignment': return <ConsignmentPage />;
             case 'production':
               return effectiveUserRole === 'owner' ? <Production /> : <div className="p-8 text-center text-cafe-500">Access Denied</div>;
+            case 'costing': return <CostCalculatorPage />;
             case 'promotion': return <PromotionPage />;
             case 'settings': return <Settings />;
             default: return <Sales />;
