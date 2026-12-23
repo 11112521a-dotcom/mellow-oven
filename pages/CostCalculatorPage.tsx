@@ -132,14 +132,9 @@ const CostCalculatorPage: React.FC = () => {
                             <Calculator size={24} />
                         </div>
                         <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h1 className="text-xl md:text-2xl font-bold text-[#2C1E16]">
-                                    คำนวณต้นทุนสินค้า &amp; สูตรขนม
-                                </h1>
-                                <span className="px-2.5 py-0.5 rounded-full bg-[#F6EFE6] border border-[#E7DDD1] text-[11px] font-semibold text-[#B45309]">
-                                    Standalone Mode
-                                </span>
-                            </div>
+                            <h1 className="text-xl md:text-2xl font-bold text-[#2C1E16]">
+                                คำนวณต้นทุนสินค้า &amp; สูตรขนม
+                            </h1>
                             <p className="text-xs md:text-sm text-stone-500 mt-0.5">
                                 คิดต้นทุนต่อชิ้น แปลงหน่วยอัตโนมัติ สูตรย่อยซ้อนสูตร และจำลองราคาขาย 2 ทาง
                             </p>

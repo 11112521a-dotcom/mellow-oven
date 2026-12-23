@@ -11,39 +11,27 @@ export const NumberInput: React.FC<NumberInputProps> = ({
     onChange,
     allowDecimals = false,
     className = "",
+    onFocus,
+    onBlur,
     ...props
 }) => {
     const [displayValue, setDisplayValue] = useState<string>(value === 0 ? '' : value.toString());
 
     useEffect(() => {
-        // Only update display value from props if the parsed display value doesn't match the prop value
-        // This prevents cursor jumping or weird formatting while typing
-        if (parseFloat(displayValue) !== value && !(displayValue === '' && value === 0)) {
-            setDisplayValue(value === 0 ? '' : value.toString());
-        }
-        // Special case: if prop is 0 and we want to show 0, we can. 
-        // But usually we want to allow empty.
-        // Let's stick to: if prop changes externally, update display.
-        // But we need to be careful not to overwrite user typing "0." or "-".
+        // Keep empty string when user cleared the field and value is 0
+        if (value === 0 && displayValue === '') return;
+        // Keep intermediate typing representations such as "0", "0.", or "0.50"
+        if (displayValue !== '' && Number(displayValue) === value) return;
 
-        // Simpler approach: Always sync if they differ significantly, but trust local state while typing.
-        // Actually, the issue is usually one-way sync.
-
-        // Let's try a simpler "controlled" approach that just handles the "empty -> 0" conversion on blur or change, 
-        // but allows empty string in the input.
-
-        if (value === 0 && displayValue === '') return; // Don't force 0 if user cleared it
-        if (Number(displayValue) === value) return; // Don't update if effectively same
-
-        setDisplayValue(value.toString());
+        setDisplayValue(value === 0 ? '' : value.toString());
     }, [value]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         let val = e.target.value;
 
-        // 1. Strip Leading Zeros (ยกเว้น 0. สำหรับทศนิยม)
-        // ใช้ regex: ^0+(?!\.) เพื่อลบ 0 นำหน้าที่ไม่ได้ตามมาด้วยจุด
-        val = val.replace(/^0+(?!\.)/, '');
+        // 1. Strip redundant leading zeros before another digit (e.g. "05" -> "5"),
+        // while keeping "0" and "0.5" intact so decimal entry works cleanly.
+        val = val.replace(/^0+(?=\d)/, '');
 
         // 2. Allow Empty State
         setDisplayValue(val);
@@ -61,7 +49,7 @@ export const NumberInput: React.FC<NumberInputProps> = ({
 
     const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
         e.target.select();
-        props.onFocus?.(e);
+        onFocus?.(e);
     };
 
     const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
@@ -82,8 +70,8 @@ export const NumberInput: React.FC<NumberInputProps> = ({
             onChange(num);
         }
 
-        props.onBlur?.(e);
-    }
+        onBlur?.(e);
+    };
 
     return (
         <input

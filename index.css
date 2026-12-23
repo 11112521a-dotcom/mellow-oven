@@ -182,29 +182,31 @@
   }
 }
 
-dialog.bakery-dialog {
-  margin: auto;
-  padding: 0;
-  border: 1px solid #E7DDD1;
-  border-radius: 1.25rem;
-  background-color: #FFFBF5;
-  color: #2C1E16;
-  max-width: calc(100vw - 1.5rem);
-  max-height: calc(100dvh - 2rem);
-  box-shadow: 0 24px 48px -12px rgba(44, 30, 22, 0.24), 0 0 0 1px rgba(44, 30, 22, 0.04);
-  overflow: hidden;
-}
+@layer components {
+  dialog.bakery-dialog {
+    margin: auto;
+    padding: 0;
+    border: 1px solid #E7DDD1;
+    border-radius: 1.25rem;
+    background-color: #FFFBF5;
+    color: #2C1E16;
+    max-width: calc(100vw - 1.5rem);
+    max-height: calc(100dvh - 2rem);
+    box-shadow: 0 24px 48px -12px rgba(44, 30, 22, 0.24), 0 0 0 1px rgba(44, 30, 22, 0.04);
+    overflow: hidden;
+  }
 
-dialog.bakery-dialog:modal {
-  overscroll-behavior: contain;
-  animation: bakeryDialogIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
+  dialog.bakery-dialog:modal {
+    overscroll-behavior: contain;
+    animation: bakeryDialogIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 
-dialog.bakery-dialog::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: rgba(44, 30, 22, 0.48);
-  backdrop-filter: blur(4px);
+  dialog.bakery-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(44, 30, 22, 0.48);
+    backdrop-filter: blur(4px);
+  }
 }
 
 /* Native Range Slider — Editorial Bakery Ledger */

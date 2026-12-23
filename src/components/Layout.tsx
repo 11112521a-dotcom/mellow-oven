@@ -23,7 +23,8 @@ export const Layout: React.FC<LayoutProps> = ({ children, activeTab, onTabChange
         { id: 'costing', label: 'คำนวณต้นทุน', icon: Calculator },
         { id: 'promotion', label: 'ออเดอร์พิเศษ', icon: Tag },
         { id: 'settings', label: 'ตั้งค่า', icon: Settings },
-        { id: 'inventory', label: 'สต็อก & จัดซื้อ', icon: Package },
+        // ซ่อนเมนู "สต็อก & จัดซื้อ" ชั่วคราวตามคำขอมาสเตอร์ (คงโค้ดและข้อมูลไว้ครบถ้วนใน App.tsx)
+        // { id: 'inventory', label: 'สต็อก & จัดซื้อ', icon: Package },
     ];
 
     const handleTabChange = (tabId: string) => {

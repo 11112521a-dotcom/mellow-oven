@@ -120,98 +120,16 @@ const Financials: React.FC = () => {
                 <AllocationStation onAllocate={handleAllocate} />
             </div>
 
-            {/* ═══════════════════════════════════════════════════════════
-                📊 SUMMARY & QUICK ACTIONS (Moved below Allocation)
-               ═══════════════════════════════════════════════════════════ */}
+            {/* ซ่อนส่วนยอดเงินรวม / รายรับ-รายจ่ายวันนี้ / ทำรายการด่วน / กระเป๋าเงิน (Cloud Pockets) ชั่วคราวตามคำขอมาสเตอร์ (คงข้อมูลในฐานข้อมูลและ AllocationStation ไว้ครบถ้วน) */}
+            {/*
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
-                {/* Total Balance Card */}
-                <div className="bg-white rounded-[2rem] p-6 border border-stone-200 shadow-sm flex flex-col justify-center">
-                    <div className="flex items-center gap-2 mb-2 text-stone-500">
-                        <Wallet size={18} />
-                        <span className="font-bold tracking-wide text-sm">ยอดเงินรวม</span>
-                    </div>
-                    <h1 className="text-4xl md:text-5xl font-black tabular-nums text-stone-800 tracking-tight">
-                        ฿{totalBalance.toLocaleString()}
-                    </h1>
-                </div>
-
-                {/* Today's Stats */}
-                <div className="flex flex-col gap-4">
-                    <div className="bg-white p-4 rounded-[1.5rem] border border-stone-100 shadow-sm flex-1 flex flex-col justify-center">
-                        <div className="flex items-center justify-between mb-1">
-                            <div className="flex items-center gap-2">
-                                <div className="p-1.5 bg-emerald-100 rounded-lg">
-                                    <TrendingUp size={16} className="text-emerald-600" />
-                                </div>
-                                <span className="text-xs font-bold text-stone-500">รายรับวันนี้</span>
-                            </div>
-                            <p className="font-black text-lg tabular-nums text-emerald-600">+฿{incomeToday.toLocaleString()}</p>
-                        </div>
-                    </div>
-                    <div className="bg-white p-4 rounded-[1.5rem] border border-stone-100 shadow-sm flex-1 flex flex-col justify-center">
-                        <div className="flex items-center justify-between mb-1">
-                            <div className="flex items-center gap-2">
-                                <div className="p-1.5 bg-rose-100 rounded-lg">
-                                    <TrendingDown size={16} className="text-rose-600" />
-                                </div>
-                                <span className="text-xs font-bold text-stone-500">รายจ่ายวันนี้</span>
-                            </div>
-                            <p className="font-black text-lg tabular-nums text-rose-600">-฿{expenseToday.toLocaleString()}</p>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Quick Actions Panel */}
-                <div className="bg-white rounded-[2rem] p-5 border border-stone-100 shadow-sm flex flex-col justify-center">
-                    <h3 className="text-sm font-bold text-stone-800 mb-3 flex items-center gap-2">
-                        <Zap size={16} className="text-amber-500" /> ทำรายการด่วน
-                    </h3>
-                    <div className="grid grid-cols-2 gap-3">
-                        <button
-                            onClick={() => openTransaction('INCOME')}
-                            className="bg-stone-50 hover:bg-emerald-50 p-3 rounded-xl border border-stone-100 hover:border-emerald-200 transition-all flex flex-col items-center gap-2 group"
-                        >
-                            <div className="p-1.5 bg-white rounded-lg shadow-sm group-hover:scale-110 transition-transform">
-                                <Plus size={16} className="text-emerald-600" />
-                            </div>
-                            <span className="text-xs font-bold text-stone-700">รับเงิน</span>
-                        </button>
-                        <button
-                            onClick={() => openTransaction('EXPENSE')}
-                            className="bg-stone-50 hover:bg-rose-50 p-3 rounded-xl border border-stone-100 hover:border-rose-200 transition-all flex flex-col items-center gap-2 group"
-                        >
-                            <div className="p-1.5 bg-white rounded-lg shadow-sm group-hover:scale-110 transition-transform">
-                                <Minus size={16} className="text-rose-600" />
-                            </div>
-                            <span className="text-xs font-bold text-stone-700">จ่ายเงิน</span>
-                        </button>
-                        <button
-                            onClick={() => openTransaction('TRANSFER')}
-                            className="bg-stone-50 hover:bg-sky-50 p-3 rounded-xl border border-stone-100 hover:border-sky-200 transition-all flex flex-col items-center gap-2 group"
-                        >
-                            <div className="p-1.5 bg-white rounded-lg shadow-sm group-hover:scale-110 transition-transform">
-                                <RefreshCw size={16} className="text-sky-600" />
-                            </div>
-                            <span className="text-xs font-bold text-stone-700">โอนเงิน</span>
-                        </button>
-                        <button
-                            onClick={() => setIsMonthlyReportOpen(true)}
-                            className="bg-stone-50 hover:bg-amber-50 p-3 rounded-xl border border-stone-100 hover:border-amber-200 transition-all flex flex-col items-center gap-2 group"
-                        >
-                            <div className="p-1.5 bg-white rounded-lg shadow-sm group-hover:scale-110 transition-transform">
-                                <FileText size={16} className="text-amber-600" />
-                            </div>
-                            <span className="text-xs font-bold text-stone-700">รายงาน</span>
-                        </button>
-                    </div>
-                </div>
+                ...
             </div>
-
-            {/* Jars Section (Cloud Pockets) */}
             <JarsSection
                 jars={jars}
                 onJarClick={(id) => openTransaction('INCOME', id as JarType)}
             />
+            */}
 
             {/* Transactions Table (Full Width) */}
             <div>

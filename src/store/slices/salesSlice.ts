@@ -212,6 +212,7 @@ export const createSalesSlice: StateCreator<AppState, [], [], SalesSlice> = (set
             isActive: market.isActive !== undefined ? market.isActive : true,
             type: market.type || 'market'
         };
+        const prevMarkets = get().markets;
         set((state) => {
             const updatedMarkets = [...state.markets, newMarket];
             try {
@@ -221,7 +222,7 @@ export const createSalesSlice: StateCreator<AppState, [], [], SalesSlice> = (set
             } catch (e) {}
             return { markets: updatedMarkets };
         });
-        
+
         const dbPayload: Record<string, unknown> = {
             id: newMarket.id,
             name: newMarket.name,
@@ -240,24 +241,17 @@ export const createSalesSlice: StateCreator<AppState, [], [], SalesSlice> = (set
             field_notes: newMarket.fieldNotes ?? null,
             google_maps_url: newMarket.googleMapsUrl ?? null
         };
-        
-        try {
-            const { error } = await supabase.from('markets').insert(dbPayload);
-            if (error) {
-                console.error('Error inserting market (retrying minimal payload):', error);
-                const minimalPayload = {
-                    id: newMarket.id,
-                    name: newMarket.name,
-                    location: newMarket.location ?? null,
-                    description: newMarket.description ?? null,
-                    color: newMarket.color ?? null
-                };
-                await supabase.from('markets').insert(minimalPayload);
-            }
-        } catch (e) {}
+
+        const { error } = await supabase.from('markets').insert(dbPayload);
+        if (error) {
+            console.error('Error inserting market:', error);
+            set({ markets: prevMarkets });
+            throw new Error(`บันทึกตลาดไม่สำเร็จ: ${error.message}`);
+        }
     },
 
     updateMarket: async (id, updates) => {
+        const prevMarkets = get().markets;
         set((state) => {
             const updatedMarkets = state.markets.map((m) => m.id === id ? { ...m, ...updates } : m);
             try {
@@ -267,7 +261,7 @@ export const createSalesSlice: StateCreator<AppState, [], [], SalesSlice> = (set
             } catch (e) {}
             return { markets: updatedMarkets };
         });
-        
+
         const dbUpdates: Record<string, unknown> = {};
         if (updates.name !== undefined) dbUpdates.name = updates.name;
         if (updates.location !== undefined) dbUpdates.location = updates.location ?? null;
@@ -287,12 +281,12 @@ export const createSalesSlice: StateCreator<AppState, [], [], SalesSlice> = (set
 
         if (Object.keys(dbUpdates).length === 0) return;
 
-        try {
-            const { error } = await supabase.from('markets').update(dbUpdates).eq('id', id);
-            if (error) {
-                console.error('Error updating market:', error);
-            }
-        } catch (e) {}
+        const { error } = await supabase.from('markets').update(dbUpdates).eq('id', id);
+        if (error) {
+            console.error('Error updating market:', error);
+            set({ markets: prevMarkets });
+            throw new Error(`อัปเดตข้อมูลตลาดไม่สำเร็จ: ${error.message}`);
+        }
     },
 
     removeMarket: async (id) => {
